@@ -2,7 +2,7 @@
 
 An Android app that plays **UFO 50** (Mossmouth, GameMaker VM build) from **your own copy** of the game, using the [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner. Part of the Twinport series. Structure and import code come from `twinport-zeroranger`.
 
-**Status: spike.** Boots to the cartridge library on the host runner; not yet confirmed on a device. Local repo only.
+**Status: spike.** Boots to the hub and plays Barbuta at 59 FPS on the Retroid Pocket Duo (debug build). Local repo only.
 
 - Package `io.github.twinportgames.ufo50`, arm64 only, Android 11 or newer (minSdk 30).
 - Licence: **AGPL-3.0** (see `LICENSE` and `NOTICE`); the full source of every build is this repository plus `patches/butterscotch/`.
