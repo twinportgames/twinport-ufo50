@@ -1,0 +1,33 @@
+From e342d5db5344a1fd6f0941509fa2de8d0d8b7ff3 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 10:18:41 +0100
+Subject: [PATCH 22/22] Overlay file system: reads under the save folder fall
+ back to the bundle (working_directory is the save folder)
+
+---
+ src/overlay_file_system.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/overlay_file_system.c b/src/overlay_file_system.c
+index 0e3d9ae..b27896d 100644
+--- a/src/overlay_file_system.c
++++ b/src/overlay_file_system.c
+@@ -67,6 +67,18 @@ static bool pathExists(const char* fullPath) {
+ // For relative inputs, savePath wins if the file exists there, else bundlePath.
+ static char* resolveForRead(OverlayFileSystem* ofs, const char* relativePath) {
+     char* normalized = normalizePath(relativePath);
++    // Twinport: a path already under the save folder (working_directory is the save folder, so games that build "working_directory + file" land here)
++    // falls back to the same relative path in the bundle when the save side has no such file, so read-only game files (UFO 50's ext/<LANG>/ text) are found.
++    size_t saveLen = strlen(ofs->savePath);
++    if (strncmp(normalized, ofs->savePath, saveLen) == 0 && !pathExists(normalized)) {
++        const char* rest = normalized + saveLen;
++        while (*rest == '/') rest++;
++        if (*rest != '\0') {
++            char* bundleFull = joinPath(ofs->bundlePath, rest);
++            if (pathExists(bundleFull)) { free(normalized); return bundleFull; }
++            free(bundleFull);
++        }
++    }
+     if (isAbsolute(normalized)) return normalized;
+ 
+     // Check if the path is already resolved

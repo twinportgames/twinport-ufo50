@@ -1,0 +1,32 @@
+From 30de1c65786d7fa94ae7526c27643402e1cd2297 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 10:16:38 +0100
+Subject: [PATCH 21/22] display_get_width/height report the window (screen)
+ size when the platform has one
+
+---
+ src/vm_builtins.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 92cd398..2439c60 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -14171,11 +14171,17 @@ static int32_t resolveGuiHeight(Runner* runner) {
+     return 240;
+ }
+ 
++// display_get_width/height are the monitor size in GameMaker, not the application surface. Without a window the room size is the fallback.
++// Where the platform reports a window size (the whole screen on Android) that is the best stand-in for the monitor: UFO 50 derives its integer scale from it.
+ static RValue builtin_display_get_width(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
++    int32_t w = 0, h = 0;
++    if (ctx->runner->getWindowSize != nullptr && ctx->runner->getWindowSize(&w, &h) && w > 0) return RValue_makeReal(w);
+     return RValue_makeReal(ctx->runner->applicationWidth);
+ }
+ 
+ static RValue builtin_display_get_height(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
++    int32_t w = 0, h = 0;
++    if (ctx->runner->getWindowSize != nullptr && ctx->runner->getWindowSize(&w, &h) && h > 0) return RValue_makeReal(h);
+     return RValue_makeReal(ctx->runner->applicationHeight);
+ }
+ 
