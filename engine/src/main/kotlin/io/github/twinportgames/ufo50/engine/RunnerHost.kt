@@ -102,6 +102,9 @@ class RunnerHost(
         return done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) && ran
     }
 
+    /** Sets a numeric global of the game on the render thread, between frames (patch 0026). Used to move the hub cursor from the companion; queued, so it is fire and forget. */
+    fun setGlobalReal(name: String, value: Double) { if (!closed && runnerStarted) queue.add(Runnable { ButterscotchNative.pokeGlobalReal(name, value) }) }
+
     fun onSurfaceResized(width: Int, height: Int) { if (!closed) exec.submit { egl.updateSize(width, height) } }
 
     fun startRenderLoop(surface: Surface) {

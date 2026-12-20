@@ -1,0 +1,256 @@
+package io.github.twinportgames.ufo50
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** The three companion tabs (user, 2026-12-20: all three options, as tabs). */
+enum class Tab(val label: String) { INFO("INFO"), CONTROLS("CONTROLS"), SHELF("SHELF") }
+
+/**
+ * The companion's tab strip on its 320x240 canvas, shared by drawing and touch tests: three 101x18 buttons along the bottom edge.
+ * Every other screen element lives above [TOP_OF_STRIP].
+ */
+object TabStrip {
+    const val Y0 = 222; const val Y1 = 239; const val W = 101; const val STEP = 104; const val X0 = 4
+    const val TOP_OF_STRIP = Y0 - 2
+
+    fun x0(i: Int) = X0 + i * STEP
+    fun x1(i: Int) = x0(i) + W - 1
+
+    /** The tab under a canvas point, or null for the gaps and everything above the strip. */
+    fun hit(x: Int, y: Int): Tab? {
+        if (y < Y0 || y > Y1) return null
+        return Tab.values().firstOrNull { x in x0(it.ordinal)..x1(it.ordinal) }
+    }
+}
+
+/** Where the header bars sit with the FPS counter off and on (ADR 0012: two layouts). Widths in canvas pixels, left to right. */
+object HeaderLayout {
+    /** Title, year, then the FPS segment when [fps] is on. */
+    fun widths(fps: Boolean): List<Int> = if (fps) listOf(184, 68, 60) else listOf(236, 76)
+    fun xs(fps: Boolean): List<Int> { var x = 4; return widths(fps).map { w -> x.also { x += w } } }
+}
+
+/**
+ * The hub's order of the 50 games under the sort mode the game's own selection menu is using: slot i holds game id [ids][i]
+ * (0-based game ids, one per cartridge). The shelf maps by game id, never by slot, so it stays right when the player changes
+ * the sort on the top screen.
+ */
+class HubOrder(val ids: List<Int>) {
+    init { require(ids.toSet().size == ids.size) { "a game appears twice" } }
+    private val slotOf: Map<Int, Int> = ids.withIndex().associate { (slot, id) -> id to slot }
+    val size get() = ids.size
+    fun idAt(slot: Int): Int = ids[slot]
+    /** The hub cursor slot that holds [gameId], or -1 when this order does not contain it. */
+    fun cursorFor(gameId: Int): Int = slotOf[gameId] ?: -1
+
+    companion object {
+        const val GAMES = 50
+        /** The game's number order, used until the sort can be read from the game (flagged for veto). */
+        val DEFAULT = HubOrder((0 until GAMES).toList())
+    }
+}
+
+/**
+ * The shelf's touch handling and motion. The shelf shows one row of cartridges, [PITCH] canvas pixels apart, centred on [pos] (in
+ * cartridges, fractional while moving). A swipe flings it with momentum and a gentle snap; a tap selects the cartridge under the
+ * finger; a tap on either edge strip steps one. A swipe never counts as a tap: once the finger has moved more than [SLOP] canvas pixels
+ * from where it went down the tap is cancelled for good, even if it comes back or ends over another cartridge.
+ */
+class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
+    var order: HubOrder = order
+        private set
+    /** Game id of the selected cartridge. */
+    var selectedId: Int = order.idAt(0)
+        private set
+    /** Scroll position: the slot at the centre of the shelf, fractional while moving. */
+    var pos: Float = 0f
+        private set
+    private var velocity = 0f // slots per second
+    private var snapTo: Int? = null
+    private enum class Touch { NONE, DOWN, DRAG }
+    private var touch = Touch.NONE
+    private var downX = 0; private var downPos = 0f
+    private var lastX = 0; private var lastT = 0L
+    private var vSmooth = 0f
+
+    val selectedSlot get() = order.cursorFor(selectedId)
+    val count get() = order.size
+
+    /** What a finished touch asks of the game: move the hub cursor to [gameId]'s slot under the current sort. */
+    sealed class Result { object None : Result(); class Select(val gameId: Int) : Result() }
+
+    /** The sort changed on the top screen: keep the same game selected and show the new order, with the shelf recentred on it. */
+    fun setOrder(o: HubOrder) {
+        order = o
+        if (o.cursorFor(selectedId) < 0) selectedId = o.idAt(0)
+        pos = o.cursorFor(selectedId).toFloat(); velocity = 0f; snapTo = null
+    }
+
+    /** The game's own cursor moved (controller on the top screen): follow it. */
+    fun followCursor(gameId: Int) {
+        if (order.cursorFor(gameId) < 0 || gameId == selectedId) return
+        selectedId = gameId
+        if (touch == Touch.NONE) { snapTo = selectedSlot; velocity = 0f }
+    }
+
+    fun down(x: Int, tMs: Long) {
+        touch = Touch.DOWN; downX = x; downPos = pos; lastX = x; lastT = tMs; vSmooth = 0f; velocity = 0f; snapTo = null
+    }
+
+    fun move(x: Int, tMs: Long) {
+        if (touch == Touch.NONE) return
+        if (touch == Touch.DOWN && abs(x - downX) > SLOP) touch = Touch.DRAG
+        if (touch == Touch.DRAG) {
+            pos = (downPos - (x - downX) / PITCH.toFloat()).coerceIn(0f, (count - 1).toFloat())
+            val dt = (tMs - lastT).coerceAtLeast(1L)
+            val v = -(x - lastX) / PITCH.toFloat() / (dt / 1000f)
+            vSmooth = if (vSmooth == 0f) v else vSmooth * 0.6f + v * 0.4f
+        }
+        lastX = x; lastT = tMs
+    }
+
+    fun up(x: Int, tMs: Long): Result {
+        val was = touch; touch = Touch.NONE
+        return when (was) {
+            Touch.NONE -> Result.None
+            Touch.DRAG -> {
+                // A finger that rested before lifting does not fling.
+                val v = if (tMs - lastT > 80) 0f else vSmooth
+                if (abs(v) >= FLING_MIN) velocity = v else snapTo = pos.roundToInt().coerceIn(0, count - 1)
+                Result.None
+            }
+            Touch.DOWN -> tap(downX)
+        }
+    }
+
+    fun cancel() { if (touch != Touch.NONE) { touch = Touch.NONE; snapTo = pos.roundToInt().coerceIn(0, count - 1) } }
+
+    /** A tap at canvas x: an edge strip steps one cartridge, anything else selects the cartridge there (null result in a gap). */
+    private fun tap(x: Int): Result {
+        if (x < EDGE) return step(-1)
+        if (x >= WIDTH - EDGE) return step(1)
+        val slot = slotAt(x, pos) ?: return Result.None
+        return select(slot)
+    }
+
+    private fun step(d: Int): Result = select((selectedSlot + d).coerceIn(0, count - 1))
+
+    private fun select(slot: Int): Result {
+        selectedId = order.idAt(slot); snapTo = slot; velocity = 0f
+        return Result.Select(selectedId)
+    }
+
+    /** Advance the motion by [dtSec]: momentum with friction, then a critically damped snap onto the nearest cartridge. */
+    fun update(dtSec: Float) {
+        if (touch == Touch.DRAG) return
+        if (velocity != 0f) {
+            pos = (pos + velocity * dtSec).coerceIn(0f, (count - 1).toFloat())
+            velocity *= exp(-FRICTION * dtSec)
+            if (pos <= 0f || pos >= count - 1) velocity = 0f
+            if (abs(velocity) < SNAP_BELOW) { velocity = 0f; snapTo = pos.roundToInt().coerceIn(0, count - 1) }
+            return
+        }
+        val target = snapTo ?: return
+        val k = 1f - exp(-SNAP_RATE * dtSec)
+        pos += (target - pos) * k
+        if (abs(target - pos) < 0.01f) { pos = target.toFloat(); snapTo = null }
+    }
+
+    val moving get() = touch == Touch.DRAG || velocity != 0f || snapTo != null
+
+    companion object {
+        const val WIDTH = 320
+        const val PITCH = 40
+        const val SLOP = 8
+        const val EDGE = 18
+        const val FLING_MIN = 1.5f
+        const val SNAP_BELOW = 1.2f
+        const val FRICTION = 3.2f
+        const val SNAP_RATE = 14f
+        const val CART_W = 30
+
+        /** The slot whose cartridge covers canvas x when the shelf is at [pos], or null between cartridges and off the ends. */
+        fun slotAt(x: Int, pos: Float, count: Int = HubOrder.GAMES): Int? {
+            val rel = (x - (WIDTH / 2 - CART_W / 2)) / PITCH.toFloat() + pos
+            val slot = floor(rel).toInt()
+            val left = WIDTH / 2 - CART_W / 2 + (slot - pos) * PITCH
+            if (slot !in 0 until count || x < left || x >= left + CART_W) return null
+            return slot
+        }
+
+        fun cartX(slot: Int, pos: Float): Int = (WIDTH / 2 - CART_W / 2 + (slot - pos) * PITCH).roundToInt()
+    }
+}
+
+/**
+ * The launcher cartridge's spin about its vertical axis: drag turns it, a flick gives it momentum, friction slows it, and it settles
+ * face front. Touch only; it reflects no game state (ADR 0017).
+ */
+class CartridgeSpin {
+    var angle = 0f; private set // radians; 0 is face front
+    private var omega = 0f
+    private var dragging = false
+    private var lastX = 0; private var lastT = 0L; private var vSmooth = 0f
+
+    fun down(x: Int, tMs: Long) { dragging = true; omega = 0f; lastX = x; lastT = tMs; vSmooth = 0f }
+    fun move(x: Int, tMs: Long) {
+        if (!dragging) return
+        val dx = x - lastX; angle += dx * RAD_PER_PX
+        val dt = (tMs - lastT).coerceAtLeast(1L) / 1000f
+        val v = dx * RAD_PER_PX / dt
+        vSmooth = if (vSmooth == 0f) v else vSmooth * 0.6f + v * 0.4f
+        lastX = x; lastT = tMs
+    }
+    fun up(tMs: Long) { dragging = false; omega = if (tMs - lastT > 80) 0f else vSmooth.coerceIn(-MAX_OMEGA, MAX_OMEGA) }
+
+    fun update(dtSec: Float) {
+        if (dragging) return
+        if (abs(omega) > REST_OMEGA) { angle += omega * dtSec; omega *= exp(-DRAG * dtSec); return }
+        omega = 0f
+        // Settle onto the nearest face-front angle.
+        val target = (angle / TWO_PI).roundToInt() * TWO_PI
+        angle += (target - angle) * (1f - exp(-6f * dtSec))
+        if (abs(target - angle) < 0.002f) angle = target
+    }
+
+    val active get() = dragging || abs(omega) > REST_OMEGA || abs(angle - (angle / TWO_PI).roundToInt() * TWO_PI) > 0.002f
+
+    companion object {
+        const val TWO_PI = (2 * PI).toFloat()
+        const val RAD_PER_PX = 0.06f
+        const val MAX_OMEGA = 30f
+        const val REST_OMEGA = 1.5f
+        const val DRAG = 1.6f
+    }
+}
+
+/**
+ * What the companion reads of the hub, from the render thread's snapshot (RunnerHost probes): the hub object's presence, the cursor
+ * global `selGame` and the sort globals `selSort` and `sortDefault` (found in the game's oLibrary code; see docs/hub-state.md).
+ */
+object HubProbe {
+    const val HUB_OBJECT = "oLibrary"
+    const val CURSOR = "selGame"
+    val GLOBALS = listOf(CURSOR, "selSort", "sortDefault")
+    val OBJECTS = listOf(HUB_OBJECT)
+
+    class State(val up: Boolean, val cursor: Int?, val sort: Int?, val defaultSort: Int?) {
+        /**
+         * True while the shelf's default (number) order is the order the hub grid shows. The game's sorted order itself is not readable yet
+         * (it is built in oLibrary's sortMap and sortCategory), so only the sort the game starts with counts as known (flagged for veto).
+         */
+        val orderKnown get() = up && sort != null && sort == defaultSort
+    }
+
+    private fun Double.asInt(): Int? = if (isNaN() || isInfinite()) null else toInt()
+
+    fun parse(globals: DoubleArray, presence: IntArray): State = State(
+        up = presence.firstOrNull()?.let { it > 0 } ?: false,
+        cursor = globals.getOrNull(0)?.asInt()?.takeIf { it in 0 until HubOrder.GAMES },
+        sort = globals.getOrNull(1)?.asInt(), defaultSort = globals.getOrNull(2)?.asInt(),
+    )
+}

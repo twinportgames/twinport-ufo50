@@ -1,0 +1,199 @@
+From 31abfb6c4c199f3e3b95907e4f10e2536cb1054b Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 21:03:02 +0100
+Subject: [PATCH] Sprite pixels without a runner:
+ openSpriteSource/copySourceFrameRgba/closeSpriteSource, one-page decode
+ cache, external .yytex pages (Twinport)
+
+The launcher and its companion screen draw game art before any game runs. The source parses SPRT, TPAG, TXTR and TGIN; textures stay in the file, and UFO 50's external texture pages are read from next to data.win. Same as ZeroRanger patch 0018 plus the external-page read.
+---
+ src/android/main.c | 135 +++++++++++++++++++++++++++++++++++----------
+ 1 file changed, 107 insertions(+), 28 deletions(-)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 9e166cb..6e03864 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -3,6 +3,7 @@
+ #include <stdint.h>
+ #include "string_compat.h"
+ #include <errno.h>
++#include <pthread.h>
+ #include <sys/stat.h>
+ #include <android/log.h>
+ #include <GLES3/gl3.h>
+@@ -262,14 +263,21 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekObjectArrayReal)(JNIEnv* env, MAYBE_UNUSED
+     return result;
+ }
+ 
+-// Twinport: the RGBA pixels of one sprite frame, decoded on the CPU from the texture page in the user's own data.win (the
+-// renderer frees its copy of the page after uploading it, and the GPU is never read back). Returns 8 bytes (width and height as
+-// little-endian int32) followed by width*height*4 RGBA bytes, laid out in the sprite's bounding box (transparent around the
+-// trimmed image), or null when the sprite, frame or page is not available. Render thread only. Nothing is cached or written.
+-JNIEXPORT jbyteArray JNICALL JNI_FN(copySpriteFrameRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint spriteIndex, jint frame) {
+-    Runner* runner = gRunner;
+-    if (runner == nullptr || runner->dataWin == nullptr || gCurrentDataWinPath == nullptr) return nullptr;
+-    DataWin* dw = runner->dataWin;
++// Twinport: a data.win opened only to read sprite pixels, with no runner (the launcher and its companion screen show game art before any game runs).
++// Only SPRT, TPAG and TXTR are parsed, with the texture blobs left in the file. Guarded by gSpriteMutex together with the page cache below.
++static DataWin* gSpriteSource = nullptr;
++static char* gSpriteSourcePath = nullptr;
++static pthread_mutex_t gSpriteMutex = PTHREAD_MUTEX_INITIALIZER;
++// The last decoded texture page, kept so the many frames of one font do not each decode the whole page again.
++static DataWin* gPageOwner = nullptr;
++static int gPageId = -1;
++static uint8_t* gPagePixels = nullptr;
++static int gPageW = 0, gPageH = 0;
++
++static void dropPageCache(void) { free(gPagePixels); gPagePixels = nullptr; gPageOwner = nullptr; gPageId = -1; }
++
++static jbyteArray copyFrameRgba(JNIEnv* env, DataWin* dw, const char* dataWinPath, jint spriteIndex, jint frame) {
++    if (dw == nullptr || dataWinPath == nullptr) return nullptr;
+     if (0 > spriteIndex || (uint32_t) spriteIndex >= dw->sprt.count) return nullptr;
+     Sprite* sprite = &dw->sprt.sprites[spriteIndex];
+     if (0 > frame || (uint32_t) frame >= sprite->textureCount || sprite->tpagIndices == nullptr) return nullptr;
+@@ -278,29 +286,54 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(copySpriteFrameRgba)(JNIEnv* env, MAYBE_UNUS
+     TexturePageItem* tp = &dw->tpag.items[tpagIdx];
+     if (!tp->present || 0 > tp->texturePageId || (uint32_t) tp->texturePageId >= dw->txtr.count) return nullptr;
+     Texture* tex = &dw->txtr.textures[tp->texturePageId];
+-    if (tex->blobOffset == 0 || tex->blobSize == 0 || tex->externalPath != nullptr) return nullptr;
+-
+-    uint8_t* blob = tex->blobData;
+-    uint8_t* owned = nullptr;
+-    if (blob == nullptr) {
+-        FILE* f = fopen(gCurrentDataWinPath, "rb");
+-        if (f == nullptr) return nullptr;
+-        owned = (uint8_t*) malloc(tex->blobSize);
+-        bool ok = owned != nullptr && fseek(f, (long) tex->blobOffset, SEEK_SET) == 0 && fread(owned, 1, tex->blobSize, f) == tex->blobSize;
+-        fclose(f);
+-        if (!ok) { free(owned); return nullptr; }
+-        blob = owned;
+-    }
+-    int pw = 0, ph = 0;
+-    uint8_t* page = ImageDecoder_decodeToRgba(blob, tex->blobSize, DataWin_isVersionAtLeast(dw, 2022, 5, 0, 0), &pw, &ph);
+-    free(owned);
+-    if (page == nullptr) return nullptr;
++    bool external = tex->externalPath != nullptr;
++    if (!external && (tex->blobOffset == 0 || tex->blobSize == 0)) return nullptr;
++
++    if (gPageOwner != dw || gPageId != tp->texturePageId || gPagePixels == nullptr) {
++        dropPageCache();
++        uint8_t* blob = tex->blobData;
++        uint8_t* owned = nullptr;
++        size_t blobSize = tex->blobSize;
++        if (external) {
++            // Twinport: UFO 50 keeps its texture pages in .yytex files next to data.win (the texture group's directory is relative to it).
++            const char* slash = strrchr(dataWinPath, '/');
++            size_t dirLen = slash != nullptr ? (size_t) (slash - dataWinPath) + 1 : 0;
++            size_t pathLen = dirLen + strlen(tex->externalPath) + 1;
++            char* full = (char*) malloc(pathLen);
++            if (full == nullptr) return nullptr;
++            memcpy(full, dataWinPath, dirLen); strcpy(full + dirLen, tex->externalPath);
++            FILE* f = fopen(full, "rb");
++            free(full);
++            if (f == nullptr) return nullptr;
++            bool ok = fseek(f, 0, SEEK_END) == 0;
++            long len = ok ? ftell(f) : -1;
++            ok = ok && len > 0 && len < (64L << 20) && fseek(f, 0, SEEK_SET) == 0;
++            if (ok) { owned = (uint8_t*) malloc((size_t) len); ok = owned != nullptr && fread(owned, 1, (size_t) len, f) == (size_t) len; blobSize = (size_t) len; }
++            fclose(f);
++            if (!ok) { free(owned); return nullptr; }
++            blob = owned;
++        } else if (blob == nullptr) {
++            FILE* f = fopen(dataWinPath, "rb");
++            if (f == nullptr) return nullptr;
++            owned = (uint8_t*) malloc(tex->blobSize);
++            bool ok = owned != nullptr && fseek(f, (long) tex->blobOffset, SEEK_SET) == 0 && fread(owned, 1, tex->blobSize, f) == tex->blobSize;
++            fclose(f);
++            if (!ok) { free(owned); return nullptr; }
++            blob = owned;
++        }
++        int pw = 0, ph = 0;
++        uint8_t* page = ImageDecoder_decodeToRgba(blob, blobSize, DataWin_isVersionAtLeast(dw, 2022, 5, 0, 0), &pw, &ph);
++        free(owned);
++        if (page == nullptr) return nullptr;
++        gPagePixels = page; gPageW = pw; gPageH = ph; gPageOwner = dw; gPageId = tp->texturePageId;
++    }
++    uint8_t* page = gPagePixels; int pw = gPageW, ph = gPageH;
+ 
+     int bw = tp->boundingWidth, bh = tp->boundingHeight;
+-    if (bw <= 0 || bh <= 0 || bw > 1024 || bh > 1024) { free(page); return nullptr; }
++    if (bw <= 0 || bh <= 0 || bw > 1024 || bh > 1024) return nullptr;
+     size_t total = 8 + (size_t) bw * bh * 4;
+     uint8_t* out = (uint8_t*) calloc(1, total);
+-    if (out == nullptr) { free(page); return nullptr; }
++    if (out == nullptr) return nullptr;
+     out[0] = bw & 0xFF; out[1] = (bw >> 8) & 0xFF; out[4] = bh & 0xFF; out[5] = (bh >> 8) & 0xFF;
+     for (int y = 0; y < tp->sourceHeight; y++) {
+         int dy = tp->targetY + y, sy = tp->sourceY + y;
+@@ -311,13 +344,58 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(copySpriteFrameRgba)(JNIEnv* env, MAYBE_UNUS
+             memcpy(out + 8 + ((size_t) dy * bw + dx) * 4, page + ((size_t) sy * pw + sx) * 4, 4);
+         }
+     }
+-    free(page);
+     jbyteArray result = (*env)->NewByteArray(env, (jsize) total);
+     if (result != nullptr) (*env)->SetByteArrayRegion(env, result, 0, (jsize) total, (const jbyte*) out);
+     free(out);
+     return result;
+ }
+ 
++// Twinport: the RGBA pixels of one sprite frame, decoded on the CPU from the texture page in the user's own data.win (the
++// renderer frees its copy of the page after uploading it, and the GPU is never read back). Returns 8 bytes (width and height as
++// little-endian int32) followed by width*height*4 RGBA bytes, laid out in the sprite's bounding box (transparent around the
++// trimmed image), or null when the sprite, frame or page is not available. Render thread only. Nothing is cached or written.
++JNIEXPORT jbyteArray JNICALL JNI_FN(copySpriteFrameRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint spriteIndex, jint frame) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->dataWin == nullptr || gCurrentDataWinPath == nullptr) return nullptr;
++    pthread_mutex_lock(&gSpriteMutex);
++    jbyteArray r = copyFrameRgba(env, runner->dataWin, gCurrentDataWinPath, spriteIndex, frame);
++    pthread_mutex_unlock(&gSpriteMutex);
++    return r;
++}
++
++// Twinport: opens [path] (a data.win) for sprite reads without a runner, see gSpriteSource. True when it opened. Replaces an earlier source.
++JNIEXPORT jboolean JNICALL JNI_FN(openSpriteSource)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jPath) {
++    const char* path = (*env)->GetStringUTFChars(env, jPath, nullptr);
++    DataWin* dw = DataWin_parse(path, (DataWinParserOptions) {
++        .parseGen8 = true, .parseSprt = true, .parseTpag = true, .parseTxtr = true, .parseTgin = true, .parseStrg = true,
++        .lazyLoadTextures = true, .loadType = DATAWINLOADTYPE_LOAD_PER_CHUNK,
++    });
++    pthread_mutex_lock(&gSpriteMutex);
++    dropPageCache();
++    if (gSpriteSource != nullptr) { DataWin_free(gSpriteSource); gSpriteSource = nullptr; }
++    free(gSpriteSourcePath); gSpriteSourcePath = nullptr;
++    if (dw != nullptr) { gSpriteSource = dw; gSpriteSourcePath = safeStrdup(path); }
++    pthread_mutex_unlock(&gSpriteMutex);
++    (*env)->ReleaseStringUTFChars(env, jPath, path);
++    return dw != nullptr ? JNI_TRUE : JNI_FALSE;
++}
++
++// Twinport: like copySpriteFrameRgba, but from the source opened with openSpriteSource. Any thread.
++JNIEXPORT jbyteArray JNICALL JNI_FN(copySourceFrameRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint spriteIndex, jint frame) {
++    pthread_mutex_lock(&gSpriteMutex);
++    jbyteArray r = copyFrameRgba(env, gSpriteSource, gSpriteSourcePath, spriteIndex, frame);
++    pthread_mutex_unlock(&gSpriteMutex);
++    return r;
++}
++
++JNIEXPORT void JNICALL JNI_FN(closeSpriteSource)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls) {
++    pthread_mutex_lock(&gSpriteMutex);
++    dropPageCache();
++    if (gSpriteSource != nullptr) { DataWin_free(gSpriteSource); gSpriteSource = nullptr; }
++    free(gSpriteSourcePath); gSpriteSourcePath = nullptr;
++    pthread_mutex_unlock(&gSpriteMutex);
++}
++
+ JNIEXPORT jint JNICALL JNI_FN(countObjectInstances)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return 0;
+@@ -566,6 +644,7 @@ static void teardownRunner() {
+     Runner* runner = gRunner;
+     if (runner == nullptr) return;
+     gRunner = nullptr;
++    pthread_mutex_lock(&gSpriteMutex); dropPageCache(); pthread_mutex_unlock(&gSpriteMutex); // the cached page may belong to this runner's data
+ 
+     runner->audioSystem->vtable->destroy(runner->audioSystem);
+     runner->audioSystem = nullptr;
+-- 
+2.50.1 (Apple Git-155)
+

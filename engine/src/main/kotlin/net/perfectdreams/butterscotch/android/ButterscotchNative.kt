@@ -53,7 +53,15 @@ object ButterscotchNative {
     /** Header (width, height, little-endian int32) plus RGBA pixels of a sprite frame, decoded from the data.win; null when unavailable. */
     external fun copySpriteFrameRgba(spriteIndex: Int, frame: Int): ByteArray?
 
+    /** Twinport (patch 0025): sprite pixels without a runner. Open a data.win, read frames in the same format as [copySpriteFrameRgba] from any thread, close it. */
+    external fun openSpriteSource(dataWinPath: String): Boolean
+    external fun copySourceFrameRgba(spriteIndex: Int, frame: Int): ByteArray?
+    external fun closeSpriteSource()
+
     external fun countObjectInstances(objectName: String): Int
+
+    /** Twinport (patch 0026): sets a numeric global scalar that already holds a number. Render thread only, between frames. */
+    external fun pokeGlobalReal(varName: String, value: Double): Boolean
 
     /** Runs a GML script by name with no arguments (render thread, between frames). False when the game has no such script. */
     external fun callScript(name: String): Boolean

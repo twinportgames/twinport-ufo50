@@ -1,0 +1,72 @@
+From d41165ab69a1f3272d1cf1ad4fd1943a649d704a Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 22:11:45 +0100
+Subject: [PATCH] Host call: set a numeric global scalar (pokeGlobalReal), for
+ moving the hub cursor from the companion screen (Twinport)
+
+Only a global that already holds a number is changed; render thread, between frames.
+---
+ src/android/main.c | 10 ++++++++++
+ src/vm_builtins.c  | 12 ++++++++++++
+ src/vm_builtins.h  |  1 +
+ 3 files changed, 23 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 6e03864..1492bf3 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -225,6 +225,16 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalReal)(JNIEnv* env, MAYBE_UNUSED jclas
+     return result;
+ }
+ 
++// Twinport: sets a numeric global scalar that already holds a number (the companion screen moves the hub cursor). True when set. Render thread only, between frames.
++JNIEXPORT jboolean JNICALL JNI_FN(pokeGlobalReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jVar, jdouble value) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return JNI_FALSE;
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    bool ok = VMBuiltins_pokeGlobalReal(runner, var, value);
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    return ok ? JNI_TRUE : JNI_FALSE;
++}
++
+ // Twinport: runs a GML script by name with no arguments (the app uses it to run the game's own save script when the app is stopped). True when the script exists. Render thread only, between frames.
+ JNIEXPORT jboolean JNICALL JNI_FN(callScript)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
+     Runner* runner = gRunner;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 2439c60..87a0a6c 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -25438,6 +25438,18 @@ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, doubl
+     return true;
+ }
+ 
++// Host call (Twinport): set a numeric global scalar that already holds a number (the companion moves the hub cursor, global.selGame). Render thread only, between frames. False when the global is missing or not a number.
++bool VMBuiltins_pokeGlobalReal(struct Runner* runner, const char* varName, double value) {
++    if (runner == nullptr || runner->vmContext == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue* ref = IntRValueHashMap_findSlot(&((Instance*) ctx->globalScopeInstance)->selfVars, ctx->varNameMap[slot].value);
++    if (ref == nullptr || (ref->type != RVALUE_REAL && ref->type != RVALUE_INT32)) return false;
++    *ref = RValue_makeReal(value);
++    return true;
++}
++
+ bool VMBuiltins_callScript(struct Runner* runner, const char* scriptName) {
+     if (runner == nullptr || runner->vmContext == nullptr || runner->dataWin == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
+     DataWin* dw = runner->dataWin;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 96b5050..8632e16 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -301,6 +301,7 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName);
+ 
+ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out);
++bool VMBuiltins_pokeGlobalReal(struct Runner* runner, const char* varName, double value);
+ // Host call (Twinport): runs the named GML script with no arguments, outside any event. Returns false when there is no such script. Render thread, between frames.
+ bool VMBuiltins_callScript(struct Runner* runner, const char* scriptName);
+ bool VMBuiltins_peekObjectArrayReal(struct Runner* runner, const char* objectName, const char* varName, int32_t index, double* out);
+-- 
+2.50.1 (Apple Git-155)
+

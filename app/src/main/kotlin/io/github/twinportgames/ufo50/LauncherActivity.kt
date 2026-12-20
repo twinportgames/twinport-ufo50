@@ -1,19 +1,18 @@
 package io.github.twinportgames.ufo50
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.net.Uri
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import io.github.twinportgames.core.PixelButton
-import io.github.twinportgames.core.PixelLabel
-import io.github.twinportgames.core.PixelStyle
+import android.view.Display
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import io.github.twinportgames.core.CompanionPresentation
 import io.github.twinportgames.ufo50.data.DirSource
 import io.github.twinportgames.ufo50.data.GameFiles
 import io.github.twinportgames.ufo50.data.ImportException
@@ -24,34 +23,50 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * The app's own start screen (not an Android home launcher: only MAIN/LAUNCHER). First run asks for the user's own UFO 50 install and copies it, verified by size and MD5. After that: Play, save export/import, settings.
+ * The app's own start screen (not an Android home launcher: only MAIN/LAUNCHER), drawn in UFO 50's native style on the game's own
+ * 384x216 picture at a whole-number scale (ADR 0012). First run asks for the user's own UFO 50 install and copies it, verified by size and MD5;
+ * that screen uses only Twinport's own pixels and font. After that: Play, import again, verify, save export/import, settings, licences, with the
+ * game's art read at run time from the imported data.win. The second display, when there is one, shows the logo and the file status.
+ * Controller: D-pad up/down moves, A or Enter chooses, B or Back goes up a page; touch taps the items.
  */
 class LauncherActivity : Activity() {
     private lateinit var paths: AppPaths
     private lateinit var settings: Settings
     private val ui = Handler(Looper.getMainLooper())
-    private val style by lazy { UfoStyle.create(resources.displayMetrics.density) }
-    private lateinit var column: LinearLayout
-    private var status = ""
+    private lateinit var main: LauncherView
+    private var companionView: LauncherCompanionView? = null
+    private var presentation: CompanionPresentation? = null
+
+    private enum class Mode { FIRST, DAMAGED, READY }
+    private enum class Page { MAIN, IMPORT, SETTINGS }
+
+    private var mode = Mode.FIRST
+    private var page = Page.MAIN
+    private var selected = 0
+    private var problems: List<String> = emptyList()
+    private var fileLine: String? = null
+    private var message: List<String>? = null
+    private var messageOk = true
     private var busy = false
+    private var verified = false
     private var confirmRemove = false
-    private lateinit var statusLabel: PixelLabel
+    private var version = ""
+    private var fileLines: List<String> = emptyList()
+    private val spin = CartridgeSpin()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         paths = AppPaths(this)
         settings = Settings(SharedPrefsStore(this))
-        val density = resources.displayMetrics.density
-        column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = (24 * density).toInt(); setPadding(p, p, p, p)
+        version = "TWINPORT V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: "")
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        main = LauncherView()
+        setContentView(main)
+        window.setDecorFitsSystemWindows(false)
+        window.insetsController?.let {
+            it.hide(android.view.WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        val holder = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(column, LinearLayout.LayoutParams((560 * density).toInt(), -2))
-        }
-        setContentView(ScrollView(this).apply { setBackgroundColor(style.bg); isFillViewport = true; addView(holder, -1, -2) })
-        statusLabel = PixelLabel(this, { status }, 1).also { it.applyStyle(style) }
         refresh()
         // Only the first intent of this process: an activity recreated later must not replay the debug extras.
         if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
@@ -59,61 +74,170 @@ class LauncherActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
 
-    override fun onResume() { super.onResume(); refresh() }
+    /** The companion window goes away whenever the launcher is not in front, so it never stacks with the game's own. */
+    override fun onPause() { super.onPause(); presentation?.dismiss(); presentation = null; companionView = null }
 
-    // ---- screen ----
+    override fun onResume() { super.onResume(); showCompanion(); refresh() }
 
-    private fun label(text: String, scale: Int, centered: Boolean = false, bottom: Int = 12) =
-        PixelLabel(this, { text }, scale, centered).also { it.applyStyle(style); column.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (bottom * resources.displayMetrics.density).toInt() }) }
+    // ---- state ----
 
-    private fun button(text: () -> String, filled: Boolean = false, enabled: Boolean = true, tap: () -> Unit): PixelButton {
-        val b = PixelButton(this, text) { if (!busy) tap() }
-        b.filled = filled; b.textScale = 2; b.applyStyle(style); b.isEnabled = enabled; b.alpha = if (enabled) 1f else 0.4f
-        column.addView(b, LinearLayout.LayoutParams(-1, (60 * resources.displayMetrics.density).toInt()).apply { topMargin = (10 * resources.displayMetrics.density).toInt() })
-        return b
+    /** Reads the install from disk and decides which screen to show; starts loading the game's art when the install is good. */
+    private fun refresh() {
+        val manifest = paths.readManifest()
+        problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: emptyList()
+        mode = when { manifest == null -> Mode.FIRST; problems.isNotEmpty() -> Mode.DAMAGED; else -> Mode.READY }
+        if (mode == Mode.READY && manifest != null) {
+            val mb = manifest.files.sumOf { it.size } / (1024 * 1024)
+            fileLine = "${manifest.files.size} FILES  $mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL STORAGE"}"
+            fileLines = listOf("${manifest.files.size} FILES", "$mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL"}")
+            UfoArtStore.ensure(File(manifest.dir, "data.win").path) { ui.post { redraw() } }
+        } else { fileLine = null; UfoArtStore.reset() }
+        if (selected >= items().size) selected = 0
+        redraw()
     }
 
-    private fun refresh() {
-        column.removeAllViews()
-        label("UFO 50", 4, true, 4)
-        label("TWINPORT  V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: ""), 1, true, 20)
-        val manifest = paths.readManifest()
-        val problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: emptyList()
-        var first: View? = null
-        when {
-            manifest == null -> {
-                label("FIRST RUN\nChoose your UFO 50 game folder, or a .zip of it, from your PC copy. Every file is checked after copying.", 1, bottom = 8)
-                first = button({ "IMPORT FOLDER" }, true) { pickFolder() }
-                button({ "IMPORT ZIP" }) { pickZip() }
-                button({ "IMPORT SAVES" }) { pickSaveImport() }
-            }
-            problems.isNotEmpty() -> {
-                label("GAME DATA DAMAGED\n" + problems.joinToString("\n").uppercase() + "\nIMPORT AGAIN FROM YOUR OWN INSTALL.", 1, bottom = 8)
-                first = button({ "IMPORT FOLDER" }, true) { pickFolder() }
-                button({ "IMPORT ZIP" }) { pickZip() }
-                button({ "REMOVE GAME DATA" }) { removeData() }
-            }
-            else -> {
-                val mb = manifest.files.sumOf { it.size } / (1024 * 1024)
-                label("${manifest.files.size} FILES, $mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL STORAGE"}", 1, bottom = 4)
-                first = button({ "PLAY" }, true) { startActivity(Intent(this, GameActivity::class.java)) }
-                button({ "VERIFY FILES" }) { verify() }
-                button({ "EXPORT SAVES" }) { exportSaves() }
-                button({ "IMPORT SAVES" }) { pickSaveImport() }
-                button({ "TOUCH CONTROLS: ${settings.touchControls.label.uppercase()}" }) { settings.touchControls = settings.touchControls.next(); refresh() }
-                button({ "FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}" }) { settings.fpsCounter = !settings.fpsCounter; refresh() }
-                button({ "IMPORT AGAIN" }) { pickFolder() }
-                button({ if (confirmRemove) "TAP AGAIN: DELETE GAME DATA" else "REMOVE GAME DATA" }) { if (confirmRemove) removeData() else { confirmRemove = true; refresh() } }
+    private fun redraw() { main.invalidate(); companionView?.invalidate() }
+
+    private fun items(): List<String> = when (mode) {
+        Mode.FIRST -> listOf("IMPORT FOLDER", "IMPORT ZIP", "IMPORT SAVES")
+        Mode.DAMAGED -> listOf("IMPORT FOLDER", "IMPORT ZIP", "REMOVE GAME DATA")
+        Mode.READY -> when (page) {
+            Page.MAIN -> listOf("PLAY", "IMPORT", "VERIFY FILES", "EXPORT SAVES", "IMPORT SAVES", "SETTINGS", "LICENSES")
+            Page.IMPORT -> listOf("IMPORT FOLDER", "IMPORT ZIP", "BACK")
+            Page.SETTINGS -> listOf("FPS: ${if (settings.fpsCounter) "ON" else "OFF"}", if (confirmRemove) "SURE? REMOVE" else "REMOVE DATA", "BACK")
+        }
+    }
+
+    private fun choose(i: Int) {
+        if (busy) return
+        if (message != null) { message = null; redraw(); return }
+        when (mode) {
+            Mode.FIRST -> when (i) { 0 -> pickFolder(); 1 -> pickZip(); 2 -> pickSaveImport() }
+            Mode.DAMAGED -> when (i) { 0 -> pickFolder(); 1 -> pickZip(); 2 -> removeData() }
+            Mode.READY -> when (page) {
+                Page.MAIN -> when (i) {
+                    0 -> startActivity(Intent(this, GameActivity::class.java))
+                    1 -> go(Page.IMPORT)
+                    2 -> verify()
+                    3 -> exportSaves()
+                    4 -> pickSaveImport()
+                    5 -> go(Page.SETTINGS)
+                    6 -> showMessage(LICENSE_LINES, true)
+                }
+                Page.IMPORT -> when (i) { 0 -> pickFolder(); 1 -> pickZip(); 2 -> go(Page.MAIN) }
+                Page.SETTINGS -> when (i) {
+                    0 -> { settings.fpsCounter = !settings.fpsCounter; redraw() }
+                    1 -> if (confirmRemove) removeData() else { confirmRemove = true; redraw() }
+                    2 -> go(Page.MAIN)
+                }
             }
         }
-        val gap = (14 * resources.displayMetrics.density).toInt()
-        (statusLabel.parent as? android.view.ViewGroup)?.removeView(statusLabel)
-        column.addView(statusLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
-        statusLabel.update()
-        first?.requestFocus()
     }
 
-    private fun setStatus(text: String) { status = text; statusLabel.update() }
+    private fun go(p: Page) { page = p; selected = 0; confirmRemove = false; redraw() }
+
+    private fun back() {
+        when {
+            message != null && !busy -> { message = null; redraw() }
+            mode == Mode.READY && page != Page.MAIN -> go(Page.MAIN)
+        }
+    }
+
+    private fun showMessage(text: List<String>, ok: Boolean) { message = text; messageOk = ok; redraw() }
+    private fun setStatus(text: String, ok: Boolean = !busy) = showMessage(text.split('\n'), ok)
+
+    override fun onKeyDown(keyCode: Int, e: KeyEvent): Boolean {
+        val n = items().size
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> if (message == null && n > 0) { selected = (selected + n - 1) % n; redraw() }
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (message == null && n > 0) { selected = (selected + 1) % n; redraw() }
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> if (e.repeatCount == 0) choose(selected)
+            KeyEvent.KEYCODE_BUTTON_B -> if (e.repeatCount == 0) back()
+            KeyEvent.KEYCODE_BACK -> { if (message != null || (mode == Mode.READY && page != Page.MAIN)) { back(); return true } }
+            else -> return super.onKeyDown(keyCode, e)
+        }
+        return true
+    }
+
+    // ---- the two pictures ----
+
+    private inner class LauncherView : NativeView(this@LauncherActivity, NativeFit.MAIN_W, NativeFit.MAIN_H) {
+        override fun paint(p: Pen, w: Int, h: Int) {
+            val msg = message
+            val ok = if (msg != null && messageOk) "OK" else null
+            val art = UfoArtStore.art
+            if (mode == Mode.READY && art != null) {
+                UfoScreens.launcher(p, art, UfoScreens.Menu(items(), selected), msg, ok, version, fileLines)
+                return
+            }
+            if (mode == Mode.READY && !UfoArtStore.settled) return // the game's art is still loading: a black frame, not a flash of the fallback
+            if (msg != null) { UfoScreens.ownMessage(p, msg, ok); return }
+            val sub = when (mode) { Mode.FIRST -> "$version\nFIRST RUN"; Mode.DAMAGED -> "$version\nGAME DATA DAMAGED"; Mode.READY -> version }
+            val body = when (mode) {
+                Mode.FIRST -> listOf("COPY YOUR OWN UFO 50 FOLDER", "TO THIS DEVICE, THEN PICK THE", "FOLDER THAT HOLDS DATA.WIN", "", "THE TEXTURES, EXT AND FONTS", "FOLDERS COME ALONG", "", "NO GAME DATA IS INCLUDED")
+                Mode.DAMAGED -> problems.flatMap { UfoScreens.wrap(it.uppercase(), 32) }.take(6) + listOf("", "IMPORT AGAIN FROM YOUR OWN INSTALL")
+                Mode.READY -> emptyList()
+            }
+            UfoScreens.ownMenu(p, sub, items(), selected, body, mode == Mode.FIRST)
+        }
+
+        override fun onHit(id: Int) { selected = (id - UfoLayout.ID_ITEM).coerceIn(0, (items().size - 1).coerceAtLeast(0)); choose(selected) }
+    }
+
+    /** The second screen: the logo, the cartridge to spin, and the file status (or the steps before the first import). Touch only (ADR 0015). */
+    private inner class LauncherCompanionView(context: Context) : NativeView(context, NativeFit.COMP_W, NativeFit.COMP_H) {
+        private var running = false
+        private var last = 0L
+        private val frame = Runnable { running = false; step() }
+        private fun kick() { if (!running && spin.active) { running = true; last = 0; postOnAnimation(frame) } }
+        private fun step() {
+            val now = System.nanoTime()
+            val dt = if (last == 0L) 1 / 60f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+            last = now
+            spin.update(dt); invalidate()
+            if (spin.active) { running = true; postOnAnimation(frame) }
+        }
+
+        override fun paint(p: Pen, w: Int, h: Int) {
+            val art = UfoArtStore.art
+            val line = if (busy) message?.firstOrNull() else fileLine
+            val footer = when {
+                busy -> line
+                mode == Mode.DAMAGED -> "GAME DATA DAMAGED"
+                verified -> "FILES VERIFIED"
+                mode == Mode.READY -> "FILES PRESENT"
+                else -> null
+            }
+            when {
+                mode != Mode.READY && !busy -> UfoScreens.ownCompanionSteps(p)
+                art != null -> UfoScreens.launcherCompanion(p, art, spin, footer)
+                UfoArtStore.settled || mode != Mode.READY -> UfoScreens.ownCompanionStatus(p, line, footer)
+            }
+        }
+
+        /** The cartridge: a drag turns it, a flick spins it (ADR 0017). Touches near it only; the rest of the screen is idle. */
+        override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
+            if (UfoArtStore.art == null || mode != Mode.READY) return false
+            when (action) {
+                MotionEvent.ACTION_DOWN -> { if (x !in 90..230 || y !in 110..210) return false; dragging = true; spin.down(x, tMs) }
+                MotionEvent.ACTION_MOVE -> if (dragging) spin.move(x, tMs) else return false
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; spin.up(tMs) } else return false
+                else -> return false
+            }
+            invalidate(); kick(); return true
+        }
+        private var dragging = false
+    }
+
+    private fun showCompanion() {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val display: Display = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY } ?: return
+        presentation?.dismiss()
+        presentation = CompanionPresentation(this, display).also {
+            val v = LauncherCompanionView(it.context); companionView = v
+            it.setContentView(v); it.show()
+        }
+    }
 
     // ---- import ----
 
@@ -150,7 +274,7 @@ class LauncherActivity : Activity() {
     private fun runImport(open: () -> ImportSource) {
         if (busy) return
         busy = true; confirmRemove = false
-        setStatus("READING THE SOURCE...")
+        setStatus("READING THE SOURCE...", false)
         thread(name = "import") {
             val msg = try {
                 val source = open()
@@ -174,7 +298,7 @@ class LauncherActivity : Activity() {
             } catch (e: Exception) {
                 "IMPORT FAILED\n${e.javaClass.simpleName}: ${e.message}".uppercase()
             }
-            ui.post { busy = false; refresh(); setStatus(msg) }
+            ui.post { busy = false; if (msg.startsWith("IMPORT DONE")) { verified = true; UfoArtStore.reset() }; refresh(); setStatus(msg) }
         }
     }
 
@@ -183,7 +307,7 @@ class LauncherActivity : Activity() {
         busy = true
         thread(name = "verify") {
             val problems = InstallVerifier.fullCheck(m) { name -> ui.post { setStatus("CHECKING ${name.uppercase()}...") } }
-            ui.post { busy = false; setStatus(if (problems.isEmpty()) "ALL ${m.files.size} FILES MATCH THEIR SIZE AND MD5." else "PROBLEMS\n" + problems.joinToString("\n").uppercase()) }
+            ui.post { busy = false; verified = problems.isEmpty(); setStatus(if (problems.isEmpty()) "ALL ${m.files.size} FILES MATCH THEIR SIZE AND MD5." else "PROBLEMS\n" + problems.joinToString("\n").uppercase()) }
         }
     }
 
@@ -197,11 +321,17 @@ class LauncherActivity : Activity() {
 
     private fun removeData() {
         paths.readManifest()?.let { File(it.dir).deleteRecursively() }
-        paths.deleteManifest(); confirmRemove = false
+        paths.deleteManifest(); confirmRemove = false; verified = false; page = Page.MAIN; selected = 0
         refresh(); setStatus("GAME DATA REMOVED. SAVES WERE KEPT.")
     }
 
     private companion object {
+        val LICENSE_LINES = listOf(
+            "TWINPORT UFO 50 IS FREE SOFTWARE UNDER THE GNU AGPL V3.",
+            "THE RUNNER IS BUTTERSCOTCH, ALSO AGPL V3, WITH TWINPORT PATCHES.",
+            "UFO 50 IS A GAME BY MOSSMOUTH. THIS APP IS NOT AFFILIATED WITH THEM AND HOLDS NO GAME DATA: YOUR OWN FILES ARE READ ON THIS DEVICE.",
+            "SOURCE AND THE FULL NOTICE ARE IN THE TWINPORT-UFO50 REPOSITORY.",
+        )
         var debugIntentHandled = false
         const val REQ_FOLDER = 1
         const val REQ_ZIP = 2

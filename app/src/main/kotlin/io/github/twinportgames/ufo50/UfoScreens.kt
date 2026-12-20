@@ -1,0 +1,274 @@
+package io.github.twinportgames.ufo50
+
+import io.github.twinportgames.ufo50.UfoColors.DIM
+import io.github.twinportgames.ufo50.UfoColors.K
+import io.github.twinportgames.ufo50.UfoColors.LAVENDER
+import io.github.twinportgames.ufo50.UfoColors.WHITE
+import io.github.twinportgames.ufo50.UfoColors.YELLOW
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+
+/** What the in-game companion shows. Nothing here is more than the game itself shows at that moment (ADR 0012). */
+class CompanionModel(
+    val tab: Tab = Tab.INFO,
+    val fps: Int? = null,               // null: the FPS counter is off (layout without the counter)
+    val hubUp: Boolean = false,         // the 50-cartridge hub is on the top screen
+    val shelf: ShelfModel? = null,
+    val selectedGame: Int = 0,          // 0-based game id shown on the INFO tab
+)
+
+/** Touch target ids of the launcher screens, shared by drawing and the activities. */
+object UfoLayout {
+    const val ID_ITEM = 10
+    const val ID_TAB = 40
+    const val ID_SHELF = 50
+}
+
+/** Drawing of every UFO 50 screen, from the mockups in work/un1 and work/nm1/mockups (uf_mock.py, un1_mock.py). Pure drawing: state comes in, pixels and touch targets go out. */
+object UfoScreens {
+    class Menu(val items: List<String>, val selected: Int)
+
+    // ---- pieces of the game's look ----
+
+    fun libraryBg(p: Pen, a: UfoArt, w: Int, h: Int) {
+        for (y in 0 until h step 64) for (x in 0 until w step 64) p.bitmap(a.libraryBg, x, y)
+    }
+    private fun pauseBg(p: Pen, a: UfoArt, w: Int, h: Int) {
+        for (y in 0 until h step 216) for (x in 0 until w step 64) p.bitmap(a.pauseBg, x, y)
+    }
+
+    fun panel(p: Pen, a: UfoArt, x0: Int, y0: Int, x1: Int, y1: Int) = p.bitmap(a.panel(x1 - x0, y1 - y0), x0, y0)
+
+    fun text(p: Pen, f: UfoFont, x: Int, y: Int, s: String, color: Int? = null): Int {
+        var cx = x
+        for (c in s) { f.glyph(c, color)?.let { p.bitmap(it, cx, y) }; cx += f.advance }
+        return cx
+    }
+    private fun textCenter(p: Pen, f: UfoFont, cx: Int, y: Int, s: String, color: Int? = null) = text(p, f, cx - f.width(s) / 2, y, s, color)
+
+    /** One segment of the library's info bar with text in the game's plain font (the FPS counter and the title bar use it). */
+    fun infoSegment(p: Pen, a: UfoArt, x: Int, y: Int, w: Int, s: String, color: Int? = null) {
+        p.bitmap(a.infoSegment(w), x, y); text(p, a.plain, x + 10, y + 5, s, color)
+    }
+
+    fun wrap(text: String, maxChars: Int): List<String> {
+        val out = ArrayList<String>()
+        for (para in text.split('\n')) {
+            var line = ""
+            for (word in para.split(' ').filter { it.isNotEmpty() }) {
+                val t = if (line.isEmpty()) word else "$line $word"
+                if (line.isNotEmpty() && t.length > maxChars) { out += line; line = word } else line = t
+            }
+            out += line
+        }
+        return out
+    }
+
+    // ---- launcher, after import (384x216 main screen) ----
+
+    /** The library stripes, the logo, the file status and the seven actions as profile-select bars with the hand at the chosen one. */
+    fun launcher(p: Pen, a: UfoArt, menu: Menu, lines: List<String>?, okLabel: String?, version: String, fileLine: List<String>) {
+        libraryBg(p, a, NativeFit.MAIN_W, NativeFit.MAIN_H)
+        p.bitmap(a.logo, 12, 20)
+        text(p, a.normal, 16, 160, version)
+        fileLine.forEachIndexed { i, l -> text(p, a.normal, 16, 176 + 12 * i, l) }
+        if (lines != null) { message(p, a, lines, okLabel); return }
+        menu.items.forEachIndexed { i, t ->
+            val y = 10 + i * 28
+            panel(p, a, 172, y, 372, y + 24)
+            text(p, a.tall, 186, y + 4, t)
+            p.hit(172, y, 372, y + 24, UfoLayout.ID_ITEM + i)
+            if (i == menu.selected) p.bitmap(a.hand, 142, y)
+        }
+    }
+
+    private fun message(p: Pen, a: UfoArt, lines: List<String>, okLabel: String?) {
+        panel(p, a, 172, 10, 372, 190)
+        lines.take(14).forEachIndexed { i, l -> text(p, a.normal, 182, 20 + i * 11, l) }
+        if (okLabel != null) {
+            panel(p, a, 172, 194, 372, 216 - 1)
+            text(p, a.tall, 186, 198, okLabel)
+            p.bitmap(a.hand, 142, 194)
+            p.hit(0, 0, NativeFit.MAIN_W - 1, NativeFit.MAIN_H - 1, UfoLayout.ID_ITEM)
+        }
+    }
+
+    /** Launcher companion, idle: the logo, the cartridge the player can spin (ADR 0017), the file status in the info bar. */
+    fun launcherCompanion(p: Pen, a: UfoArt, spin: CartridgeSpin, status: String?) {
+        libraryBg(p, a, NativeFit.COMP_W, NativeFit.COMP_H)
+        p.bitmap(a.logo, 96, 14)
+        cartridgeSpinning(p, a, spin)
+        if (status != null) infoSegment(p, a, 4, 216, 312, status)
+    }
+
+    /** The cartridge turned [spin].angle about its vertical axis: columns sampled nearest, the back plain. */
+    fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin) {
+        val front = a.cartridge(0, lit = true, webbed = false)
+        val c = cos(spin.angle.toDouble()); val w = (front.width * abs(c)).roundToInt().coerceAtLeast(1)
+        val x0 = 160 - w / 2; val y = 148
+        // Scale the cartridge sideways by repainting its columns one pixel wide: nearest sampling keeps the pixels the game's.
+        val src = IntArray(front.width * front.height); front.getPixels(src, 0, front.width, 0, 0, front.width, front.height)
+        for (x in 0 until w) {
+            val sx0 = (((x + 0.5f) * front.width) / w).toInt().coerceIn(0, front.width - 1)
+            val sx = if (c < 0) front.width - 1 - sx0 else sx0
+            for (yy in 0 until front.height) {
+                val px = src[yy * front.width + sx]
+                // The back shows the body only: the label screen goes black.
+                val shown = if (c < 0 && sx0 in 3..26 && yy in 3..26) K else px
+                if (shown ushr 24 != 0) p.rect(x0 + x, y + yy, x0 + x, y + yy, shown)
+            }
+        }
+        p.hit(100, 120, 220, 200, UfoLayout.ID_SHELF + 1) // the spin area; the gesture itself goes through onCanvasTouch
+    }
+
+    // ---- companion in the game ----
+
+    /** The header bars of the INFO and SHELF tabs: title, year (when known), and the FPS segment when the counter is on. */
+    private fun header(p: Pen, a: UfoArt, title: String, year: String?, fps: Int?) {
+        val on = fps != null
+        val ws = HeaderLayout.widths(on); val xs = HeaderLayout.xs(on)
+        infoSegment(p, a, xs[0], 4, ws[0], title)
+        infoSegment(p, a, xs[1], 4, ws[1], year ?: "")
+        if (fps != null) infoSegment(p, a, xs[2], 4, ws[2], "$fps FPS", YELLOW)
+    }
+
+    private fun tabs(p: Pen, a: UfoArt, sel: Tab) {
+        for (t in Tab.values()) {
+            val x0 = TabStrip.x0(t.ordinal)
+            panel(p, a, x0, TabStrip.Y0, x0 + TabStrip.W, TabStrip.Y1 + 1)
+            textCenter(p, a.normal, x0 + TabStrip.W / 2, TabStrip.Y0 + 6, t.label, if (t == sel) YELLOW else DIM)
+            p.hit(x0, TabStrip.Y0, TabStrip.x1(t.ordinal), TabStrip.Y1, UfoLayout.ID_TAB + t.ordinal)
+        }
+    }
+
+    fun companion(p: Pen, a: UfoArt, m: CompanionModel) {
+        val w = NativeFit.COMP_W; val h = NativeFit.COMP_H
+        when (m.tab) {
+            Tab.INFO -> info(p, a, m, w, h)
+            Tab.CONTROLS -> controls(p, a, m, w, h)
+            Tab.SHELF -> shelf(p, a, m, w, h)
+        }
+        tabs(p, a, m.tab)
+    }
+
+    private fun number(n: Int) = "%02d".format(n + 1)
+
+    private fun info(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        libraryBg(p, a, w, h)
+        header(p, a, "NO. ${number(m.selectedGame)}", null, m.fps)
+        panel(p, a, 4, 26, 316, 218)
+        p.bitmap(a.cartridge(m.selectedGame, lit = false, webbed = true), 14, 34)
+        // The game's own text for this cartridge (name, year, description, history) is not read from data.win yet: only what is
+        // certain is shown, the number and the cartridge as the hub draws it.
+        text(p, a.tall, 56, 38, "CARTRIDGE ${number(m.selectedGame)}")
+    }
+
+    private fun controls(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        pauseBg(p, a, w, h)
+        if (m.fps != null) { panel(p, a, 8, 8, 240, 32); textCenter(p, a.normal, 124, 16, "GAME CONTROLS"); infoSegment(p, a, 248, 12, 64, "${m.fps} FPS", YELLOW) }
+        else { panel(p, a, 56, 8, 264, 32); textCenter(p, a.normal, 160, 16, "GAME CONTROLS") }
+        panel(p, a, 8, 40, 312, 218)
+        var x = 24
+        for (i in 0..3) { p.bitmap(a.joy[i], x, 56); x += 20 }
+        text(p, a.normal, 24, 76, "THE GAME'S PAUSE MENU LISTS ITS", null)
+        text(p, a.normal, 24, 88, "OWN BUTTONS FOR THIS GAME", null)
+    }
+
+    private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        libraryBg(p, a, w, h)
+        val s = m.shelf
+        header(p, a, if (s != null) "NO. ${number(s.selectedId)}" else "NO. --", null, m.fps)
+        val plankY = 128
+        p.rect(0, plankY, w - 1, plankY, WHITE); p.rect(0, plankY + 1, w - 1, plankY + 5, 0xFF7840C8.toInt()); p.rect(0, plankY + 6, w - 1, plankY + 8, K)
+        if (s == null) return
+        for (slot in 0 until s.count) {
+            val x = ShelfModel.cartX(slot, s.pos)
+            if (x < -ShelfModel.CART_W || x > w) continue
+            val id = s.order.idAt(slot)
+            val lift = if (id == s.selectedId) 12 else 0
+            p.bitmap(a.cartridge(id, lit = false, webbed = true), x, plankY - 34 - lift)
+        }
+        p.bitmap(a.arrow, 2, plankY - 28)
+        p.bitmap(flipped(a.arrow), 302, plankY - 28)
+        val line = "${s.selectedSlot + 1} OF ${s.count}"
+        textCenter(p, a.normal, w / 2, plankY + 22, line, LAVENDER)
+        p.hit(0, plankY - 50, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
+    }
+
+    private val flips = HashMap<Int, android.graphics.Bitmap>()
+    private fun flipped(b: android.graphics.Bitmap) = flips.getOrPut(System.identityHashCode(b)) {
+        android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, false)
+    }
+
+    // ---- before import: Twinport's own pixels only (no game data exists yet) ----
+
+    private fun ownBg(p: Pen, w: Int, h: Int) {
+        for (y in 0 until h) { var x = 0; while (x < w) { val on = ((x + y) / 16) % 2 == 1; var x2 = x; while (x2 < w && (((x2 + y) / 16) % 2 == 1) == on) x2++; p.rect(x, y, x2 - 1, y, if (on) UfoColors.PURPLE else UfoColors.NAVY); x = x2 } }
+    }
+
+    /** The bar of the pre-import screens: black with a white two-pixel border, notched corners, white inside when [on]. */
+    fun ownPanel(p: Pen, x0: Int, y0: Int, x1: Int, y1: Int, fill: Int = K) {
+        p.rect(x0 + 2, y0, x1 - 2, y1, K); p.rect(x0, y0 + 2, x1, y1 - 2, K)
+        p.rect(x0 + 2, y0 + 1, x1 - 2, y1 - 1, WHITE); p.rect(x0 + 1, y0 + 2, x1 - 1, y1 - 2, WHITE)
+        p.rect(x0 + 3, y0 + 3, x1 - 3, y1 - 3, fill)
+    }
+
+    private fun ownDisk(p: Pen, x: Int, y: Int) {
+        p.rect(x, y, x + 47, y + 51, K); p.rect(x + 2, y + 2, x + 45, y + 49, UfoColors.PINK)
+        p.rect(x + 8, y + 2, x + 39, y + 20, WHITE); p.rect(x + 12, y + 32, x + 35, y + 49, UfoColors.NAVY); p.rect(x + 16, y + 36, x + 21, y + 46, WHITE)
+        for (i in 0..2) p.rect(x + 12, y + 7 + i * 4, x + 35, y + 7 + i * 4, UfoColors.PURPLE)
+    }
+
+    /** First run, damaged install or a plain message, on the main screen: stripes, disk emblem, the import actions, our own words in our own font. */
+    fun ownMenu(p: Pen, sub: String, items: List<String>, selected: Int, body: List<String>, bodyYellowLast: Boolean) {
+        val w = NativeFit.MAIN_W; val h = NativeFit.MAIN_H
+        ownBg(p, w, h)
+        ownDisk(p, 40, 28)
+        p.ownShadow(24, 92, "UFO 50", YELLOW, bold = true)
+        sub.split('\n').forEachIndexed { i, l -> p.ownShadow(24, 106 + 12 * i, l, WHITE) }
+        items.forEachIndexed { i, t ->
+            val y = 16 + i * 28
+            ownPanel(p, 172, y, 372, y + 23, if (i == selected) WHITE else K)
+            p.own(186, y + 8, t, if (i == selected) K else WHITE, bold = true)
+            p.hit(172, y, 372, y + 23, UfoLayout.ID_ITEM + i)
+        }
+        if (body.isNotEmpty()) {
+            val top = 16 + items.size * 28 + 4
+            ownPanel(p, 172, top, 372, 200)
+            body.forEachIndexed { i, l -> p.own(182, top + 8 + i * 10, l, if (bodyYellowLast && i == body.lastIndex) YELLOW else WHITE) }
+        }
+    }
+
+    fun ownMessage(p: Pen, lines: List<String>, okLabel: String?) {
+        val w = NativeFit.MAIN_W; val h = NativeFit.MAIN_H
+        ownBg(p, w, h)
+        ownDisk(p, 40, 28); p.ownShadow(24, 92, "UFO 50", YELLOW, bold = true)
+        ownPanel(p, 172, 16, 372, 190)
+        lines.take(15).forEachIndexed { i, l -> p.own(182, 26 + i * 10, l, WHITE) }
+        if (okLabel != null) {
+            ownPanel(p, 172, 194, 372, 213, WHITE); p.ownCenter(272, 200, okLabel, K, bold = true)
+            p.hit(0, 0, w - 1, h - 1, UfoLayout.ID_ITEM)
+        }
+    }
+
+    /** Before the first import, on the companion: the steps and the files needed (320x240). */
+    fun ownCompanionSteps(p: Pen) {
+        val w = NativeFit.COMP_W
+        ownBg(p, w, NativeFit.COMP_H)
+        ownPanel(p, 8, 8, 311, 30); p.own(20, 16, "BEFORE YOU PLAY", YELLOW, bold = true)
+        ownPanel(p, 8, 38, 311, 204)
+        val steps = listOf("1  BUY UFO 50 ON STEAM", "2  COPY ITS FOLDER, OR A ZIP OF IT,", "   TO DOWNLOAD OR THE SD CARD", "3  TAP IMPORT FOLDER OR IMPORT ZIP", "4  EVERY FILE IS CHECKED AS IT COPIES",
+            "", "NEEDED  DATA.WIN  OPTIONS.INI", "        THE AUDIOGROUP FILES", "        TEXTURES  EXT  FONTS", "", "ABOUT 390 MB IN ALL")
+        steps.forEachIndexed { i, t -> p.own(20, 50 + i * 13, t, if (i < 5) WHITE else LAVENDER) }
+        ownPanel(p, 8, 212, 311, 232, WHITE); p.ownCenter(160, 219, "NO GAME DATA IS INCLUDED IN THIS APP", K)
+    }
+
+    /** The companion while the game's art is unavailable but the install is fine: a status card in our own pixels. */
+    fun ownCompanionStatus(p: Pen, line: String?, footer: String?) {
+        ownBg(p, NativeFit.COMP_W, NativeFit.COMP_H)
+        ownDisk(p, 136, 80); p.ownCenter(160, 144, "UFO 50", YELLOW, bold = true)
+        line?.let { p.ownCenter(160, 160, it, WHITE) }
+        footer?.let { ownPanel(p, 8, 212, 311, 232); p.ownCenter(160, 219, it, WHITE) }
+    }
+}

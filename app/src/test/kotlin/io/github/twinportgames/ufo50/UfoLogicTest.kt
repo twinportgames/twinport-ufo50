@@ -1,0 +1,191 @@
+package io.github.twinportgames.ufo50
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class TabStripTest {
+    @Test fun touchesMapToTheirTab() {
+        assertEquals(Tab.INFO, TabStrip.hit(10, 230))
+        assertEquals(Tab.CONTROLS, TabStrip.hit(TabStrip.x0(1) + 50, 225))
+        assertEquals(Tab.SHELF, TabStrip.hit(TabStrip.x1(2), TabStrip.Y1))
+        assertEquals(Tab.INFO, TabStrip.hit(TabStrip.x0(0), TabStrip.Y0))
+    }
+
+    @Test fun gapsAndTheRestOfTheScreenAreNotTabs() {
+        assertNull(TabStrip.hit(TabStrip.x1(0) + 1, 230)) // the gap between two tabs
+        assertNull(TabStrip.hit(0, 230)); assertNull(TabStrip.hit(319, 230))
+        assertNull(TabStrip.hit(50, TabStrip.Y0 - 1)); assertNull(TabStrip.hit(50, 100))
+        assertNull(TabStrip.hit(50, TabStrip.Y1 + 1))
+    }
+
+    @Test fun tabsDoNotOverlapAndFitTheCanvas() {
+        for (i in 0..1) assertTrue(TabStrip.x1(i) < TabStrip.x0(i + 1))
+        assertTrue(TabStrip.x1(2) < 320)
+    }
+
+    @Test fun headerLayoutsFillTheWidthWithAndWithoutFps() {
+        assertEquals(312, HeaderLayout.widths(false).sum()); assertEquals(312, HeaderLayout.widths(true).sum())
+        assertEquals(3, HeaderLayout.xs(true).size); assertEquals(2, HeaderLayout.xs(false).size)
+    }
+}
+
+class HubOrderTest {
+    // Two different sorts of five games: by number, and an arbitrary one (what year or name order would produce).
+    private val byNumber = HubOrder(listOf(0, 1, 2, 3, 4))
+    private val other = HubOrder(listOf(3, 0, 4, 1, 2))
+
+    @Test fun cursorFollowsTheGameIdNotTheSlot() {
+        assertEquals(2, byNumber.cursorFor(2)); assertEquals(4, other.cursorFor(2))
+        assertEquals(0, other.cursorFor(3)); assertEquals(3, other.cursorFor(1))
+        for (id in 0..4) { assertEquals(id, byNumber.idAt(byNumber.cursorFor(id))); assertEquals(id, other.idAt(other.cursorFor(id))) }
+    }
+
+    @Test fun unknownGameHasNoCursor() = assertEquals(-1, other.cursorFor(9))
+
+    @Test(expected = IllegalArgumentException::class) fun duplicateIdsAreRejected() { HubOrder(listOf(1, 1)) }
+
+    @Test fun changingTheSortKeepsTheSelectedGame() {
+        val s = ShelfModel(byNumber)
+        s.down(160, 0); (s.up(160, 10) as ShelfModel.Result.Select) // tap the centred cartridge: slot 0
+        s.followCursor(2)
+        assertEquals(2, s.selectedId)
+        s.setOrder(other)
+        assertEquals(2, s.selectedId); assertEquals(4, s.selectedSlot); assertEquals(4f, s.pos, 0f)
+    }
+
+    @Test fun tapUnderADifferentSortSelectsTheGameThere() {
+        val s = ShelfModel(other)
+        s.down(160, 0)
+        val r = s.up(160, 10) as ShelfModel.Result.Select
+        assertEquals(3, r.gameId) // slot 0 of this sort holds game 3
+        assertEquals(other.cursorFor(r.gameId), 0)
+    }
+
+    @Test fun defaultOrderHasFiftyDistinctGames() { assertEquals(50, HubOrder.DEFAULT.size) }
+}
+
+class ShelfGestureTest {
+    private fun shelf() = ShelfModel(HubOrder.DEFAULT)
+
+    @Test fun aTapOnACartridgeSelectsIt() {
+        val s = shelf()
+        val x = ShelfModel.cartX(1, 0f) + 10
+        s.down(x, 0)
+        val r = s.up(x + 2, 50)
+        assertTrue(r is ShelfModel.Result.Select); assertEquals(1, (r as ShelfModel.Result.Select).gameId)
+        assertEquals(1, s.selectedSlot)
+    }
+
+    @Test fun aShortDragWithinTheSlopIsStillATap() {
+        val s = shelf(); val x = ShelfModel.cartX(1, 0f) + 10
+        s.down(x, 0); s.move(x + ShelfModel.SLOP, 20)
+        assertTrue(s.up(x + ShelfModel.SLOP, 40) is ShelfModel.Result.Select)
+    }
+
+    @Test fun aDragPastTheSlopNeverSelects() {
+        val s = shelf(); val x = ShelfModel.cartX(1, 0f) + 10
+        s.down(x, 0); s.move(x - ShelfModel.SLOP - 1, 30); s.move(x - 30, 60)
+        assertTrue(s.up(x - 30, 600) is ShelfModel.Result.None) // paused before lifting: no fling either
+        assertEquals(0, s.selectedSlot)
+        assertTrue(s.pos > 0f)
+    }
+
+    @Test fun aDragThatEndsOverAnotherCartridgeIsNotATap() {
+        val s = shelf(); val start = ShelfModel.cartX(1, 0f) + 10
+        s.down(start, 0)
+        s.move(start + 40, 30); s.move(start + 80, 60) // far past the slop, over another cartridge's place
+        assertEquals(ShelfModel.Result.None, s.up(start + 80, 700))
+        assertEquals(0, s.selectedSlot)
+    }
+
+    @Test fun dragComingBackToTheStartStaysCancelled() {
+        val s = shelf(); val x = ShelfModel.cartX(1, 0f) + 10
+        s.down(x, 0); s.move(x + 30, 20); s.move(x, 40)
+        assertEquals(ShelfModel.Result.None, s.up(x, 600))
+    }
+
+    @Test fun aFlingCarriesOnAndSnapsOntoACartridge() {
+        val s = shelf()
+        s.down(250, 0); s.move(200, 16); s.move(150, 32); s.move(100, 48)
+        assertEquals(ShelfModel.Result.None, s.up(80, 56))
+        val before = s.pos
+        repeat(600) { s.update(1 / 60f) }
+        assertTrue("carried on", s.pos > before + 1f)
+        assertEquals(s.pos, Math.round(s.pos).toFloat(), 0f)
+        assertFalse(s.moving)
+        assertEquals(0, s.selectedSlot) // flinging does not select
+    }
+
+    @Test fun edgeTapsStepOneCartridge() {
+        val s = shelf()
+        s.down(310, 0); assertEquals(1, (s.up(310, 20) as ShelfModel.Result.Select).gameId)
+        s.down(310, 100); assertEquals(2, (s.up(310, 120) as ShelfModel.Result.Select).gameId)
+        s.down(5, 200); assertEquals(1, (s.up(5, 220) as ShelfModel.Result.Select).gameId)
+        repeat(300) { s.update(1 / 60f) }
+        assertEquals(1f, s.pos, 0.001f)
+    }
+
+    @Test fun edgeStepsStopAtTheEnds() {
+        val s = shelf()
+        s.down(5, 0); assertEquals(0, (s.up(5, 20) as ShelfModel.Result.Select).gameId)
+    }
+
+    @Test fun aTapBetweenCartridgesDoesNothing() {
+        val s = shelf(); val gap = ShelfModel.cartX(1, 0f) - 3
+        s.down(gap, 0); assertEquals(ShelfModel.Result.None, s.up(gap, 20))
+    }
+
+    @Test fun cancelSnapsBack() {
+        val s = shelf(); s.down(200, 0); s.move(150, 30); s.cancel()
+        repeat(300) { s.update(1 / 60f) }
+        assertEquals(s.pos, Math.round(s.pos).toFloat(), 0f)
+    }
+
+    @Test fun slotAtMatchesCartX() {
+        for (slot in 0..6) assertEquals(slot, ShelfModel.slotAt(ShelfModel.cartX(slot, 2.5f) + 5, 2.5f))
+        assertNull(ShelfModel.slotAt(ShelfModel.cartX(3, 0f) + ShelfModel.CART_W, 0f))
+    }
+}
+
+class CartridgeSpinTest {
+    @Test fun aFlickSpinsThenSettlesFaceFront() {
+        val c = CartridgeSpin()
+        c.down(100, 0); c.move(140, 16); c.move(180, 32); c.up(36)
+        c.update(1 / 60f)
+        assertTrue(c.active); assertTrue(Math.abs(c.angle) > 0.5f)
+        repeat(1200) { c.update(1 / 60f) }
+        assertFalse(c.active)
+        assertEquals(0f, (c.angle / CartridgeSpin.TWO_PI) - Math.round(c.angle / CartridgeSpin.TWO_PI), 0.001f)
+    }
+
+    @Test fun aSlowDragReleasedAtRestJustSettles() {
+        val c = CartridgeSpin()
+        c.down(100, 0); c.move(110, 1000); c.up(1200)
+        repeat(600) { c.update(1 / 60f) }
+        assertEquals(0f, c.angle, 0.001f)
+    }
+}
+
+class HubProbeTest {
+    @Test fun readsTheHubState() {
+        val s = HubProbe.parse(doubleArrayOf(7.0, 2.0, 2.0), intArrayOf(1))
+        assertTrue(s.up); assertEquals(7, s.cursor); assertTrue(s.orderKnown)
+    }
+
+    @Test fun anotherSortMeansTheOrderIsNotKnown() {
+        val s = HubProbe.parse(doubleArrayOf(7.0, 3.0, 2.0), intArrayOf(1))
+        assertEquals(7, s.cursor); assertFalse(s.orderKnown)
+    }
+
+    @Test fun noHubMeansNothingIsKnown() {
+        val s = HubProbe.parse(doubleArrayOf(Double.NaN, Double.NaN, Double.NaN), intArrayOf(0))
+        assertFalse(s.up); assertNull(s.cursor); assertFalse(s.orderKnown)
+    }
+
+    @Test fun cursorOutOfRangeIsIgnored() {
+        assertNull(HubProbe.parse(doubleArrayOf(50.0, 0.0, 0.0), intArrayOf(1)).cursor)
+        assertNull(HubProbe.parse(doubleArrayOf(-1.0, 0.0, 0.0), intArrayOf(1)).cursor)
+    }
+
+    @Test fun shortArraysDoNotCrash() = assertFalse(HubProbe.parse(DoubleArray(0), IntArray(0)).up)
+}
