@@ -1,0 +1,75 @@
+From 4c7624035442746fa436649a9b471a2114e1baf4 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 02:08:38 +0100
+Subject: [PATCH 2/3] Host call: run a GML script by name (Twinport)
+
+The app runs the game's own save script when it is stopped.
+---
+ src/android/main.c | 10 ++++++++++
+ src/vm_builtins.c  | 15 +++++++++++++++
+ src/vm_builtins.h  |  2 ++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 00daa2f..c901383 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -224,6 +224,16 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalReal)(JNIEnv* env, MAYBE_UNUSED jclas
+     return result;
+ }
+ 
++// Twinport: runs a GML script by name with no arguments (the app uses it to run the game's own save script when the app is stopped). True when the script exists. Render thread only, between frames.
++JNIEXPORT jboolean JNICALL JNI_FN(callScript)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return JNI_FALSE;
++    const char* name = (*env)->GetStringUTFChars(env, jName, nullptr);
++    bool ok = VMBuiltins_callScript(runner, name);
++    (*env)->ReleaseStringUTFChars(env, jName, name);
++    return ok ? JNI_TRUE : JNI_FALSE;
++}
++
+ // Twinport: a numeric self variable of an object's first live instance (NaN when unavailable). Render thread only.
+ JNIEXPORT jdouble JNICALL JNI_FN(peekObjectReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject, jstring jVar) {
+     Runner* runner = gRunner;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 8d5c401..ee5b600 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24824,6 +24824,21 @@ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, doubl
+     return true;
+ }
+ 
++bool VMBuiltins_callScript(struct Runner* runner, const char* scriptName) {
++    if (runner == nullptr || runner->vmContext == nullptr || runner->dataWin == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
++    DataWin* dw = runner->dataWin;
++    repeat(dw->scpt.count, i) {
++        const char* name = dw->scpt.scripts[i].name;
++        if (name == nullptr || strcmp(name, scriptName) != 0) continue;
++        int32_t codeId = dw->scpt.scripts[i].codeId;
++        if (0 > codeId || dw->code.count <= (uint32_t) codeId) return false;
++        RValue result = VM_executeCode(runner->vmContext, codeId, runner->vmContext->globalScopeInstance, nullptr, CODE_NOT_RELATED_TO_EVENTS, CODE_NOT_RELATED_TO_EVENTS, CODE_NOT_RELATED_TO_EVENTS, 0);
++        RValue_free(&result);
++        return true;
++    }
++    return false;
++}
++
+ // Host query (Twinport): a numeric self variable of the first live instance of the named object. Render thread only.
+ bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, const char* varName, double* out) {
+     if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return false;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 8da24f7..96b5050 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -301,6 +301,8 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName);
+ 
+ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out);
++// Host call (Twinport): runs the named GML script with no arguments, outside any event. Returns false when there is no such script. Render thread, between frames.
++bool VMBuiltins_callScript(struct Runner* runner, const char* scriptName);
+ bool VMBuiltins_peekObjectArrayReal(struct Runner* runner, const char* objectName, const char* varName, int32_t index, double* out);
+ bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, const char* varName, double* out);
+ 
+-- 
+2.50.1 (Apple Git-155)
+

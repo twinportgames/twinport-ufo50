@@ -1,0 +1,40 @@
+From 4e460f10f62684641227a00b700d1cec8002c297 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 09:19:22 +0100
+Subject: [PATCH 19/20] gl: bind shader vertex attributes by name (position 0,
+ colour 1, texcoord 2) instead of SHDR list order
+
+---
+ src/gl/gl_renderer.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/gl/gl_renderer.c b/src/gl/gl_renderer.c
+index 7d559d6..a040fd4 100644
+--- a/src/gl/gl_renderer.c
++++ b/src/gl/gl_renderer.c
+@@ -284,13 +284,24 @@ static GLuint compileShader(GLenum type, const char* source, bool* ok) {
+     return shader;
+ }
+ 
++// The vertex buffers are laid out position (0), colour (1), texture coordinate (2). GameMaker 2024 shaders list only the attributes
++// they use (e.g. in_Position, in_TextureCoord), so binding by list order would feed colour bytes into in_TextureCoord.
++static GLuint attributeLocationForName(const char* attributeName, uint32_t listIndex) {
++    if (attributeName != nullptr) {
++        if (strcmp(attributeName, "in_Position") == 0 || strcmp(attributeName, "aPos") == 0) return 0;
++        if (strcmp(attributeName, "in_Colour") == 0 || strcmp(attributeName, "in_Color") == 0 || strcmp(attributeName, "aColor") == 0) return 1;
++        if (strcmp(attributeName, "in_TextureCoord") == 0 || strcmp(attributeName, "aTexCoord") == 0) return 2;
++    }
++    return listIndex < 3 ? 3 + listIndex : listIndex; // unknown extra attributes (normals, ...) stay clear of the three fixed slots
++}
++
+ static GLuint linkProgram(const char* name, uint32_t vertexAttributeCount, const char** vertexAttributes, GLuint vertShader, GLuint fragShader, bool *success2) {
+     GLuint program = glCreateProgram();
+     glAttachShader(program, vertShader);
+     glAttachShader(program, fragShader);
+ 
+     repeat(vertexAttributeCount, i) {
+-        glBindAttribLocation(program, i, vertexAttributes[i]);
++        glBindAttribLocation(program, attributeLocationForName(vertexAttributes[i], i), vertexAttributes[i]);
+     }
+ 
+     glLinkProgram(program);

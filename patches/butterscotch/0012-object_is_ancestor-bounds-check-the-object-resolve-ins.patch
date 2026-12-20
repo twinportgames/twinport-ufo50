@@ -1,0 +1,45 @@
+From e6b810f57988b2e2db248077f9bfb5750b7e9193 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:12:19 +0100
+Subject: [PATCH] object_is_ancestor: bounds-check the object, resolve instance
+ ids, stop at the end of the parent chain
+
+The loop ran while parentId >= -1, so a chain ending in -1 read objects[-1] and followed garbage (SIGSEGV in
+ZeroRanger from a user event inside a collision event). The first argument can also be noone (-1), an instance id or out of range.
+---
+ src/vm_builtins.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 6138af6..e4276dd 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -20081,13 +20081,22 @@ static RValue builtin_object_set_visible(VMContext* ctx, RValue* args, int32_t a
+ static RValue builtin_object_is_ancestor(VMContext* ctx, RValue* args, int32_t argCount) {
+     REQUIRE_ARGC_AT_LEAST("object_is_ancestor", 2, RValue_makeUndefined());
+ 
++    uint32_t count = ctx->dataWin->objt.count;
+     int32_t id = RValue_toInt32(args[0]);
+     int32_t ancestorId = RValue_toInt32(args[1]);
+ 
+-    int32_t parentId = ctx->dataWin->objt.objects[id].parentId;
+-    if (parentId == -1) return RValue_makeBool(false);
++    // The first argument may be an instance id (>= 100000); resolve it to its object. Anything else out of range (noone = -1, a
++    // stale index) has no ancestors. Never index objects[] with an unchecked value: the chain below ends at -1.
++    if (id >= 100000) {
++        Instance* inst = ctx->runner != nullptr ? hmget(ctx->runner->instancesById, id) : nullptr;
++        if (inst == nullptr) return RValue_makeBool(false);
++        id = inst->objectIndex;
++    }
++    if (0 > id || (uint32_t) id >= count) return RValue_makeBool(false);
+ 
+-    while (parentId >= -1) {
++    int32_t parentId = ctx->dataWin->objt.objects[id].parentId;
++    // A parent chain can never be longer than the number of objects; the bound also stops a cycle.
++    for (uint32_t steps = 0; parentId >= 0 && (uint32_t) parentId < count && count >= steps; steps++) {
+         if (parentId == ancestorId) return RValue_makeBool(true);
+         parentId = ctx->dataWin->objt.objects[parentId].parentId;
+     }
+-- 
+2.50.1 (Apple Git-155)
+

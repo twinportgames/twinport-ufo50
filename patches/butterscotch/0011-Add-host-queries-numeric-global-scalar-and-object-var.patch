@@ -1,0 +1,105 @@
+From 8225da4135a1eb0f8602af39d66184cbfbea8ecf Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 14:14:29 +0100
+Subject: [PATCH] Add host queries: numeric global scalar and numeric self
+ variable of an object's first instance (Twinport)
+
+---
+ src/android/main.c | 26 ++++++++++++++++++++++++++
+ src/vm_builtins.c  | 30 ++++++++++++++++++++++++++++++
+ src/vm_builtins.h  |  3 +++
+ 3 files changed, 59 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index d315e26..1ccf725 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -211,6 +211,32 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalArrayReal)(JNIEnv* env, MAYBE_UNUSED
+ }
+ 
+ // Twinport: number of live instances of an object (0 when none). Render thread only.
++// Twinport: a numeric global scalar (NaN when unavailable). Render thread only.
++JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jVar) {
++    Runner* runner = gRunner;
++    double result = 0.0 / 0.0;
++    if (runner == nullptr || runner->currentRoom == nullptr) return result;
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double value = 0.0;
++    if (VMBuiltins_peekGlobalReal(runner, var, &value)) result = value;
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    return result;
++}
++
++// Twinport: a numeric self variable of an object's first live instance (NaN when unavailable). Render thread only.
++JNIEXPORT jdouble JNICALL JNI_FN(peekObjectReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject, jstring jVar) {
++    Runner* runner = gRunner;
++    double result = 0.0 / 0.0;
++    if (runner == nullptr || runner->currentRoom == nullptr) return result;
++    const char* object = (*env)->GetStringUTFChars(env, jObject, nullptr);
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double value = 0.0;
++    if (VMBuiltins_peekObjectReal(runner, object, var, &value)) result = value;
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    (*env)->ReleaseStringUTFChars(env, jObject, object);
++    return result;
++}
++
+ JNIEXPORT jint JNICALL JNI_FN(countObjectInstances)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return 0;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 8751664..6138af6 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24796,6 +24796,36 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+     return true;
+ }
+ 
++// Host query (Twinport): a numeric global scalar (e.g. global.tate_angle). Render thread only.
++bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out) {
++    if (runner == nullptr || runner->vmContext == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue* ref = IntRValueHashMap_findSlot(&((Instance*) ctx->globalScopeInstance)->selfVars, ctx->varNameMap[slot].value);
++    if (ref == nullptr || (ref->type != RVALUE_REAL && ref->type != RVALUE_INT32)) return false;
++    *out = (double) RValue_toReal(*ref);
++    return true;
++}
++
++// Host query (Twinport): a numeric self variable of the first live instance of the named object. Render thread only.
++bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, const char* varName, double* out) {
++    if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return false;
++    int32_t objIndex = -1;
++    repeat(runner->dataWin->objt.count, i) {
++        const char* name = runner->dataWin->objt.objects[i].name;
++        if (name != nullptr && strcmp(name, objectName) == 0) { objIndex = (int32_t) i; break; }
++    }
++    if (objIndex < 0 || arrlen(runner->instancesByObject[objIndex]) == 0) return false;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue v = Instance_getSelfVar(runner->instancesByObject[objIndex][0], ctx->varNameMap[slot].value);
++    if (v.type != RVALUE_REAL && v.type != RVALUE_INT32) return false;
++    *out = (double) RValue_toReal(v);
++    return true;
++}
++
+ // Host query (Twinport): number of live instances of the named object (0 when the object does not exist). Render thread only.
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName) {
+     if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return 0;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index eba9213..8252286 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -300,4 +300,7 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+ 
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName);
+ 
++bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out);
++bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, const char* varName, double* out);
++
+ #endif /* _BS_VM_BUILTINS_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,820 @@
+From 32326d7e87a479e129a53ba99a86a892da330a71 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 09:19:22 +0100
+Subject: [PATCH 20/20] Add the 36 functions UFO 50 calls that were unknown:
+ time_source_*, json_stringify, ds_grid value/clear/sum/min, string_trim,
+ array_shift, collision_point_list, mp_grid_add_instances, sprite_duplicate,
+ sprite_collision_mask, layer_tile_exists/region, struct_remove,
+ file_text_open_append and harmless stubs
+
+---
+ src/int_rvalue_hashmap.c |  29 ++
+ src/int_rvalue_hashmap.h |   3 +
+ src/runner.c             |  58 +++-
+ src/runner.h             |   6 +
+ src/vm_builtins.c        | 608 +++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 696 insertions(+), 8 deletions(-)
+
+diff --git a/src/int_rvalue_hashmap.c b/src/int_rvalue_hashmap.c
+index edd4297..c403501 100644
+--- a/src/int_rvalue_hashmap.c
++++ b/src/int_rvalue_hashmap.c
+@@ -88,3 +88,32 @@ RValue* IntRValueHashMap_getOrInsertUndefined(IntRValueHashMap* map, int32_t key
+         idx = (idx + 1) & map->mask;
+     }
+ }
++
++bool IntRValueHashMap_remove(IntRValueHashMap* map, int32_t key) {
++    if (map->capacity == 0 || key == INT_RVALUE_HASHMAP_EMPTY_KEY) return false;
++    uint32_t i = ((uint32_t) key * 0x9E3779B9u) & map->mask;
++    while (true) {
++        int32_t slotKey = map->entries[i].key;
++        if (slotKey == INT_RVALUE_HASHMAP_EMPTY_KEY) return false;
++        if (slotKey == key) break;
++        i = (i + 1) & map->mask;
++    }
++    RValue_free(&map->entries[i].value);
++    // Backward-shift deletion keeps every probe chain unbroken without tombstones.
++    while (true) {
++        map->entries[i].key = INT_RVALUE_HASHMAP_EMPTY_KEY;
++        uint32_t j = i;
++        while (true) {
++            j = (j + 1) & map->mask;
++            if (map->entries[j].key == INT_RVALUE_HASHMAP_EMPTY_KEY) {
++                map->count--;
++                return true;
++            }
++            uint32_t home = ((uint32_t) map->entries[j].key * 0x9E3779B9u) & map->mask;
++            bool homeInRange = (i <= j) ? (i < home && home <= j) : (i < home || home <= j);
++            if (!homeInRange) break;
++        }
++        map->entries[i] = map->entries[j];
++        i = j;
++    }
++}
+diff --git a/src/int_rvalue_hashmap.h b/src/int_rvalue_hashmap.h
+index 2ab8722..3a40e52 100644
+--- a/src/int_rvalue_hashmap.h
++++ b/src/int_rvalue_hashmap.h
+@@ -39,6 +39,9 @@ RValue* IntRValueHashMap_findSlot(IntRValueHashMap* map, int32_t key);
+ // The pointer is valid until the next mutation of the map.
+ RValue* IntRValueHashMap_getOrInsertUndefined(IntRValueHashMap* map, int32_t key);
+ 
++// Removes key (RValue_free's its value). Returns false if it was absent. Invalidates slot pointers.
++bool IntRValueHashMap_remove(IntRValueHashMap* map, int32_t key);
++
+ // Returns the number of occupied slots.
+ static inline uint32_t IntRValueHashMap_count(const IntRValueHashMap* map) {
+     return map->count;
+diff --git a/src/runner.c b/src/runner.c
+index 79f1121..a3100b0 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -318,8 +318,10 @@ const char* Runner_getEventName(int32_t eventType, int32_t eventSubtype) {
+ 
+ 
+ #if IS_WAD17_OR_HIGHER_ENABLED
+-static void Runner_executeCallLaterCallback(VMContext* ctx, RValue callback) {
++static void Runner_executeCallLaterCallbackWithArgc(VMContext* ctx, RValue callback, int32_t cbArgc) {
+     if (ctx == nullptr) return;
++    // The callback's arguments (if any) are already on top of the VM stack, in order.
++    RValue* cbArgs = cbArgc > 0 ? &ctx->stack.slots[ctx->stack.top - cbArgc] : nullptr;
+ 
+     Instance* targetInstance = nullptr;
+     int32_t rawArg = RValue_toInt32(callback);
+@@ -344,10 +346,10 @@ static void Runner_executeCallLaterCallback(VMContext* ctx, RValue callback) {
+                 CODE_NOT_RELATED_TO_EVENTS,
+                 CODE_NOT_RELATED_TO_EVENTS,
+                 CODE_NOT_RELATED_TO_EVENTS,
+-                0
++                cbArgc
+             );
+         } else if (method->builtin != nullptr) {
+-            method->builtin(ctx, nullptr, 0);
++            method->builtin(ctx, cbArgs, cbArgc);
+         } else if (method->unresolvedName != nullptr) {
+ #ifdef ENABLE_VM_STUB_LOGS
+             logWarn("VM: call_later callback method unresolved: %s\n", method->unresolvedName);
+@@ -384,10 +386,28 @@ static void Runner_executeCallLaterCallback(VMContext* ctx, RValue callback) {
+             CODE_NOT_RELATED_TO_EVENTS,
+             CODE_NOT_RELATED_TO_EVENTS,
+             CODE_NOT_RELATED_TO_EVENTS,
+-            0
++            cbArgc
+         );
+     } else if (builtin != nullptr) {
+-        builtin(ctx, nullptr, 0);
++        builtin(ctx, cbArgs, cbArgc);
++    }
++}
++
++// Runs a call_later / time source callback. `args` (an array RValue or undefined) supplies the callback arguments.
++static void Runner_executeCallLaterCallback(VMContext* ctx, RValue callback, RValue args) {
++    if (ctx == nullptr) return;
++    int32_t savedTop = ctx->stack.top;
++    int32_t argc = 0;
++    if (args.type == RVALUE_ARRAY && args.array != nullptr) {
++        argc = GMLArray_length1D(args.array);
++        if (argc > 16) argc = 16;
++        for (int32_t i = 0; i < argc; i++) {
++            ctx->stack.slots[ctx->stack.top++] = RValue_makeIndependent(GMLArray_get(args.array, i));
++        }
++    }
++    Runner_executeCallLaterCallbackWithArgc(ctx, callback, argc);
++    while (ctx->stack.top > savedTop) {
++        RValue_free(&ctx->stack.slots[--ctx->stack.top]);
+     }
+ }
+ #endif
+@@ -2230,6 +2250,7 @@ static void cleanupState(Runner* runner) {
+     {
+     repeat((int32_t) arrlen(runner->callLaterEntries), i) {
+         RValue_free(&runner->callLaterEntries[i].callback);
++        RValue_free(&runner->callLaterEntries[i].args);
+     }
+     }
+     arrfree(runner->callLaterEntries);
+@@ -4573,7 +4594,7 @@ void Runner_step(Runner* runner) {
+     }
+ 
+ #if IS_WAD17_OR_HIGHER_ENABLED
+-    // Tick call_later timers.
++    // Tick call_later timers and time sources.
+     {
+         VMContext* ctx = runner->vmContext;
+         repeat((int32_t) arrlen(runner->callLaterEntries), i) {
+@@ -4590,10 +4611,31 @@ void Runner_step(Runner* runner) {
+                 entry->executing = true;
+                 entry->elapsed = 0.0;
+ 
+-                if (ctx != nullptr) {
+-                    Runner_executeCallLaterCallback(ctx, entry->callback);
++                if (entry->isTimeSource) {
++                    // Copy the callback first: it may destroy this source or add entries (which can move the array).
++                    int32_t id = entry->id;
++                    entry->repsDone++;
++                    if (entry->repetitions >= 0 && entry->repsDone >= entry->repetitions) {
++                        entry->active = false;
++                        entry->state = 3; // stopped (the callback may start it again)
++                    }
++                    RValue cb = RValue_makeIndependent(entry->callback);
++                    RValue cbArgs = RValue_makeIndependent(entry->args);
++                    Runner_executeCallLaterCallback(ctx, cb, cbArgs);
++                    RValue_free(&cb);
++                    RValue_free(&cbArgs);
++                    repeat((int32_t) arrlen(runner->callLaterEntries), k) {
++                        if (runner->callLaterEntries[k].isTimeSource && runner->callLaterEntries[k].id == id) {
++                            runner->callLaterEntries[k].executing = false;
++                            break;
++                        }
++                    }
++                    continue;
+                 }
+ 
++                Runner_executeCallLaterCallback(ctx, entry->callback, RValue_makeUndefined());
++
++                entry = &runner->callLaterEntries[i];
+                 entry->executing = false;
+                 if (!entry->repeat) {
+                     entry->active = false;
+diff --git a/src/runner.h b/src/runner.h
+index ee96599..dec6779 100644
+--- a/src/runner.h
++++ b/src/runner.h
+@@ -209,6 +209,12 @@ typedef struct {
+     double period;
+     double elapsed;
+     RValue callback;
++    // time_source_* (UF0): created inactive, started explicitly, calls the callback with `args`, stops after `repetitions` (-1 = forever).
++    bool isTimeSource;
++    int32_t state; // time_source_state_initial 0, active 1, paused 2, stopped 3
++    int32_t repetitions;
++    int32_t repsDone;
++    RValue args;
+ } CallLaterEntry;
+ 
+ // Mutable sprite element on an Assets layer. Populated from RoomLayerAssetsData.sprites at room init, can be removed at runtime via layer_sprite_destroy (used by language variant selection).
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index c20f724..92cd398 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24775,6 +24775,613 @@ static RValue builtin_physics_raycast(VMContext* ctx, RValue* args, int32_t coun
+ 
+ // ===[ REGISTRATION ]===
+ 
++// ===[ UF0: GameMaker 2024 functions UFO 50 calls ]===
++// Behaviour follows https://manual.gamemaker.io/ (GameMaker_Language/GML_Reference). Approximations are noted per function.
++
++static bool uf0ValuesEqual(RValue a, RValue b) {
++    if (a.type == RVALUE_STRING || b.type == RVALUE_STRING) {
++        return a.type == b.type && a.string != nullptr && b.string != nullptr && strcmp(a.string, b.string) == 0;
++    }
++    if (a.type == RVALUE_UNDEFINED || b.type == RVALUE_UNDEFINED) return a.type == b.type;
++    return RValue_toReal(a) == RValue_toReal(b);
++}
++
++// ds_grid_value_exists(id, x1, y1, x2, y2, val)
++static RValue builtin_ds_grid_value_exists(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_value_exists", 6, RValue_makeBool(false));
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeBool(false);
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeBool(false);
++    for (int32_t y = y1; y <= y2; y++)
++        for (int32_t x = x1; x <= x2; x++)
++            if (uf0ValuesEqual(grid->items[x + y * grid->width], args[5])) return RValue_makeBool(true);
++    return RValue_makeBool(false);
++}
++
++// ds_grid_value_x / ds_grid_value_y (id, x1, y1, x2, y2, val): coordinates of the first matching cell (row by row), -1 if none.
++static RValue uf0DsGridValueXY(VMContext* ctx, RValue* args, int32_t argCount, bool wantX) {
++    REQUIRE_ARGC_AT_LEAST(wantX ? "ds_grid_value_x" : "ds_grid_value_y", 6, RValue_makeReal(-1.0));
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeReal(-1.0);
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeReal(-1.0);
++    for (int32_t y = y1; y <= y2; y++)
++        for (int32_t x = x1; x <= x2; x++)
++            if (uf0ValuesEqual(grid->items[x + y * grid->width], args[5])) return RValue_makeReal((GMLReal) (wantX ? x : y));
++    return RValue_makeReal(-1.0);
++}
++static RValue builtin_ds_grid_value_x(VMContext* ctx, RValue* args, int32_t argCount) { return uf0DsGridValueXY(ctx, args, argCount, true); }
++static RValue builtin_ds_grid_value_y(VMContext* ctx, RValue* args, int32_t argCount) { return uf0DsGridValueXY(ctx, args, argCount, false); }
++
++// ds_grid_clear(id, val): sets every cell.
++static RValue builtin_ds_grid_clear(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_clear", 2, RValue_makeUndefined());
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeUndefined();
++    int32_t cells = grid->width * grid->height;
++    for (int32_t i = 0; i < cells; i++) {
++        RValue newValue = RValue_makeIndependent(args[1]);
++        RValue_free(&grid->items[i]);
++        grid->items[i] = newValue;
++    }
++    return RValue_makeUndefined();
++}
++
++// ds_grid_get_sum(id, x1, y1, x2, y2): sum of the numeric cells (strings are skipped).
++static RValue builtin_ds_grid_get_sum(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_get_sum", 5, RValue_makeReal(0.0));
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeReal(0.0);
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeReal(0.0);
++    GMLReal sum = 0.0;
++    for (int32_t y = y1; y <= y2; y++) {
++        for (int32_t x = x1; x <= x2; x++) {
++            RValue* cell = &grid->items[x + y * grid->width];
++            if (cell->type == RVALUE_STRING || cell->type == RVALUE_UNDEFINED) continue;
++            sum += RValue_toReal(*cell);
++        }
++    }
++    return RValue_makeReal(sum);
++}
++
++// ds_grid_get_min(id, x1, y1, x2, y2)
++static RValue builtin_ds_grid_get_min(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_get_min", 5, RValue_makeReal(0.0));
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeReal(0.0);
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeReal(0.0);
++    bool found = false;
++    GMLReal best = 0.0;
++    for (int32_t y = y1; y <= y2; y++) {
++        for (int32_t x = x1; x <= x2; x++) {
++            RValue* cell = &grid->items[x + y * grid->width];
++            if (cell->type == RVALUE_STRING || cell->type == RVALUE_UNDEFINED) continue;
++            GMLReal v = RValue_toReal(*cell);
++            if (!found || v < best) { best = v; found = true; }
++        }
++    }
++    return RValue_makeReal(best);
++}
++
++// string_trim(str, [substrings]): strips whitespace (or the given substrings) from both ends.
++static RValue builtin_string_trim(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("string_trim", 1, RValue_makeOwnedString(safeStrdup("")));
++    char* str = RValue_toString(args[0], ctx->dataWin);
++    size_t start = 0, end = strlen(str);
++    bool custom = argCount > 1 && args[1].type == RVALUE_ARRAY && args[1].array != nullptr && GMLArray_length1D(args[1].array) > 0;
++    if (!custom) {
++        while (start < end && (str[start] == ' ' || (str[start] >= '\t' && str[start] <= '\r'))) start++;
++        while (end > start && (str[end - 1] == ' ' || (str[end - 1] >= '\t' && str[end - 1] <= '\r'))) end--;
++    } else {
++        int32_t n = GMLArray_length1D(args[1].array);
++        bool changed = true;
++        while (changed) {
++            changed = false;
++            for (int32_t i = 0; i < n; i++) {
++                RValue sub = GMLArray_get(args[1].array, i);
++                if (sub.type != RVALUE_STRING || sub.string == nullptr || sub.string[0] == '\0') continue;
++                size_t len = strlen(sub.string);
++                if (end - start >= len && strncmp(str + start, sub.string, len) == 0) { start += len; changed = true; }
++                if (end - start >= len && strncmp(str + end - len, sub.string, len) == 0) { end -= len; changed = true; }
++            }
++        }
++    }
++    size_t outLen = end - start;
++    char* out = (char *)safeMalloc(outLen + 1);
++    memcpy(out, str + start, outLen);
++    out[outLen] = '\0';
++    free(str);
++    return RValue_makeOwnedString(out);
++}
++
++// array_shift(array): removes and returns the first element (modern arrays only, like array_pop).
++static RValue builtin_array_shift(MAYBE_UNUSED VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("array_shift", 1, RValue_makeUndefined());
++    if (args[0].type != RVALUE_ARRAY || args[0].array == nullptr) return RValue_makeUndefined();
++    GMLArray* arr = args[0].array;
++    require(arr->type == GML_MODERN_ARRAY);
++    int32_t length = arr->modern.length;
++    if (length == 0) return RValue_makeUndefined();
++    RValue value = arr->modern.data[0]; // ownership moves to the caller, as in array_pop
++    memmove(&arr->modern.data[0], &arr->modern.data[1], (size_t) (length - 1) * sizeof(RValue));
++    arr->modern.length--;
++    return value;
++}
++
++// script_exists(index): true if the index (or asset reference) names a script.
++static RValue builtin_script_exists(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("script_exists", 1, RValue_makeBool(false));
++    if (args[0].type == RVALUE_ASSETREF && args[0].assetRefType != ASSET_TYPE_SCRIPT) return RValue_makeBool(false);
++    if (args[0].type == RVALUE_STRING || args[0].type == RVALUE_UNDEFINED) return RValue_makeBool(false);
++    int32_t index = RValue_toInt32(args[0]);
++    return RValue_makeBool(index >= 0 && (uint32_t) index < ctx->dataWin->scpt.count);
++}
++
++// db_to_lin(db): decibels to a linear gain.
++static RValue builtin_db_to_lin(MAYBE_UNUSED VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("db_to_lin", 1, RValue_makeReal(1.0));
++    return RValue_makeReal(pow(10.0, RValue_toReal(args[0]) / 20.0));
++}
++
++// show_message(str): no dialog on this runner; logged instead.
++static RValue builtin_show_message(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("show_message", 1, RValue_makeReal(0.0));
++    char* text = RValue_toString(args[0], ctx->dataWin);
++    logWarn("show_message: %s\n", text);
++    free(text);
++    return RValue_makeReal(0.0);
++}
++
++// variable_struct_remove / struct_remove(struct, name)
++static RValue builtin_variable_struct_remove(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("variable_struct_remove", 2, RValue_makeUndefined());
++    if (args[1].type != RVALUE_STRING || args[0].type != RVALUE_STRUCT || args[0].structInst == nullptr) return RValue_makeUndefined();
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) args[1].string);
++    if (0 > slot) return RValue_makeUndefined();
++    IntRValueHashMap_remove(&args[0].structInst->selfVars, ctx->varNameMap[slot].value);
++    return RValue_makeUndefined();
++}
++
++// file_text_open_append(fname): like open_write, but starts with the existing content.
++static RValue builtin_file_text_open_append(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("file_text_open_append", 1, RValue_makeReal(-1.0));
++    RValue handle = builtin_file_text_open_write(ctx, args, argCount);
++    int32_t slot = RValue_toInt32(handle);
++    if (0 > slot || slot >= MAX_OPEN_TEXT_FILES) return handle;
++    Runner* runner = ctx->runner;
++    FileSystem* fs = runner->fileSystem;
++    const char* path = (args[0].type == RVALUE_STRING ? args[0].string : "");
++    char* existing = fs->vtable->readFileText(fs, path);
++    if (existing != nullptr) {
++        free(runner->openTextFiles[slot].writeBuffer);
++        runner->openTextFiles[slot].writeBuffer = existing;
++    }
++    return handle;
++}
++
++// layer_tile_exists(tile_id) / layer_tile_region(tile_id, left, top, width, height)
++static RValue builtin_layer_tile_exists(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("layer_tile_exists", 1, RValue_makeBool(false));
++    return RValue_makeBool(findTileElement(ctx->runner, args[0]) != nullptr);
++}
++static RValue builtin_layer_tile_region(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("layer_tile_region", 5, RValue_makeUndefined());
++    RoomTile* tile = findTileElement(ctx->runner, args[0]);
++    if (tile == nullptr) return RValue_makeUndefined();
++    tile->sourceX = RValue_toInt32(args[1]);
++    tile->sourceY = RValue_toInt32(args[2]);
++    tile->width = RValue_toInt32(args[3]);
++    tile->height = RValue_toInt32(args[4]);
++    return RValue_makeUndefined();
++}
++
++// mp_grid_add_instances(id, obj, prec): blocks every cell the instances' bounding boxes overlap (prec is treated as false).
++static RValue builtin_mp_grid_add_instances(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("mp_grid_add_instances", 3, RValue_makeUndefined());
++    Runner* runner = ctx->runner;
++    MpGrid* g = mpGridGet(runner, RValue_toInt32(args[0]));
++    if (g == nullptr) return RValue_makeUndefined();
++    int32_t target = VM_resolveInstanceTarget(ctx, RValue_toInt32(args[1]));
++    if (target == INSTANCE_NOONE) return RValue_makeUndefined();
++    int32_t snapBase = Runner_pushInstancesForTarget(runner, target);
++    int32_t snapEnd = (int32_t) arrlen(runner->instanceSnapshots);
++    for (int32_t s = snapBase; s < snapEnd; s++) {
++        Instance* inst = runner->instanceSnapshots[s];
++        if (!inst->active) continue;
++        InstanceBBox bb = Collision_computeBBox(runner, inst);
++        if (!bb.valid) continue;
++        int32_t cx1 = (int32_t) floor((bb.left - g->left) / g->cellWidth);
++        int32_t cx2 = (int32_t) floor((bb.right - 0.001 - g->left) / g->cellWidth);
++        int32_t cy1 = (int32_t) floor((bb.top - g->top) / g->cellHeight);
++        int32_t cy2 = (int32_t) floor((bb.bottom - 0.001 - g->top) / g->cellHeight);
++        if (cx1 < 0) cx1 = 0;
++        if (cy1 < 0) cy1 = 0;
++        if (cx2 >= g->hcells) cx2 = g->hcells - 1;
++        if (cy2 >= g->vcells) cy2 = g->vcells - 1;
++        for (int32_t cx = cx1; cx <= cx2; cx++)
++            for (int32_t cy = cy1; cy <= cy2; cy++) g->cells[cx * g->vcells + cy] = 1;
++    }
++    Runner_popInstanceSnapshot(runner, snapBase);
++    return RValue_makeUndefined();
++}
++
++// collision_point_list(x, y, obj, prec, notme, list, ordered) -> count. ordered sorts nearest (bbox centre) first.
++static RValue builtin_collision_point_list(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("collision_point_list", 7, RValue_makeReal(0.0));
++    Runner* runner = ctx->runner;
++    GMLReal px = RValue_toReal(args[0]);
++    GMLReal py = RValue_toReal(args[1]);
++    int32_t target = VM_resolveInstanceTarget(ctx, RValue_toInt32(args[2]));
++    int32_t prec = RValue_toInt32(args[3]);
++    int32_t notme = RValue_toInt32(args[4]);
++    DsList* list = dsListGet(runner, RValue_toInt32(args[5]));
++    bool ordered = RValue_toBool(args[6]);
++    if (list == nullptr || target == INSTANCE_NOONE) return RValue_makeReal(0.0);
++    Instance* self = ctx->currentCallFrame->self;
++    int32_t added = 0;
++    int32_t firstNew = (int32_t) arrlen(list->items);
++    int32_t snapBase = Runner_pushInstancesForTarget(runner, target);
++    int32_t snapEnd = (int32_t) arrlen(runner->instanceSnapshots);
++    for (int32_t s = snapBase; s < snapEnd; s++) {
++        Instance* inst = runner->instanceSnapshots[s];
++        if (!inst->active) continue;
++        if (notme && inst == self) continue;
++        if (!Collision_pointInsideInstanceBox(runner, inst, px, py)) continue;
++        if (prec != 0) {
++            Sprite* spr = Collision_getSprite(ctx->dataWin, inst);
++            if (Collision_hasFrameMasks(spr) && !Collision_pointInInstance(spr, inst, px, py)) continue;
++        }
++        arrput(list->items, RValue_makeReal((GMLReal) inst->instanceId));
++        added++;
++    }
++    Runner_popInstanceSnapshot(runner, snapBase);
++    if (ordered && added > 1) {
++        for (int32_t i = firstNew + 1; i < firstNew + added; i++) { // insertion sort by squared distance
++            RValue key = list->items[i];
++            int32_t keyId = (int32_t) RValue_toReal(key);
++            Instance* ki = hmget(runner->instancesById, keyId);
++            InstanceBBox kb = ki ? Collision_computeBBox(runner, ki) : (InstanceBBox){0};
++            GMLReal kd = ((kb.left + kb.right) * 0.5 - px) * ((kb.left + kb.right) * 0.5 - px) + ((kb.top + kb.bottom) * 0.5 - py) * ((kb.top + kb.bottom) * 0.5 - py);
++            int32_t j = i - 1;
++            while (j >= firstNew) {
++                int32_t otherId = (int32_t) RValue_toReal(list->items[j]);
++                Instance* ji = hmget(runner->instancesById, otherId);
++                InstanceBBox jb = ji ? Collision_computeBBox(runner, ji) : (InstanceBBox){0};
++                GMLReal jd = ((jb.left + jb.right) * 0.5 - px) * ((jb.left + jb.right) * 0.5 - px) + ((jb.top + jb.bottom) * 0.5 - py) * ((jb.top + jb.bottom) * 0.5 - py);
++                if (jd <= kd) break;
++                list->items[j + 1] = list->items[j];
++                j--;
++            }
++            list->items[j + 1] = key;
++        }
++    }
++    return RValue_makeReal((GMLReal) added);
++}
++
++// sprite_duplicate(sprite): a runtime copy sharing the original's texture-page items (deleting a copy of a runtime sprite also frees the shared texture).
++static RValue builtin_sprite_duplicate(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("sprite_duplicate", 1, RValue_makeReal(-1.0));
++    DataWin* dw = ctx->dataWin;
++    int32_t src = RValue_toInt32(args[0]);
++    if (0 > src || (uint32_t) src >= dw->sprt.count || dw->sprt.sprites[src].textureCount == 0) return RValue_makeReal(-1.0);
++    uint32_t slot = DataWin_allocSpriteSlot(dw, dw->sprt.parsedCount);
++    Sprite* s = &dw->sprt.sprites[src]; // re-read: allocSpriteSlot may have reallocated the array
++    Sprite* d = &dw->sprt.sprites[slot];
++    const char* keepName = d->name;
++    *d = *s;
++    d->name = keepName;
++    d->messages = nullptr;
++    d->tpagIndices = (int32_t *)safeMalloc(s->textureCount * sizeof(int32_t));
++    memcpy(d->tpagIndices, s->tpagIndices, s->textureCount * sizeof(int32_t));
++    d->masks = nullptr;
++    if (s->masks != nullptr && s->maskCount > 0) {
++        d->masks = (uint8_t **)safeMalloc(s->maskCount * sizeof(uint8_t*));
++        size_t maskBytes = (size_t) ((s->maskWidth + 7) / 8) * s->maskHeight;
++        for (uint32_t i = 0; i < s->maskCount; i++) {
++            if (dw->mappedFile) { d->masks[i] = s->masks[i]; }
++            else { d->masks[i] = (uint8_t *)safeMalloc(maskBytes); memcpy(d->masks[i], s->masks[i], maskBytes); }
++        }
++    }
++    return RValue_makeReal((GMLReal) slot);
++}
++
++// sprite_collision_mask(sprite, sepmasks, bboxmode, bbleft, bbtop, bbright, bbbottom, kind, tolerance)
++// bbox mode and margins are applied exactly. kind: rectangle (1) drops the precise masks; ellipse/diamond/precise-per-frame keep the existing precise masks (approximation).
++static RValue builtin_sprite_collision_mask(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("sprite_collision_mask", 8, RValue_makeUndefined());
++    DataWin* dw = ctx->dataWin;
++    int32_t index = RValue_toInt32(args[0]);
++    if (0 > index || (uint32_t) index >= dw->sprt.count) return RValue_makeUndefined();
++    Sprite* spr = &dw->sprt.sprites[index];
++    spr->sepMasks = RValue_toBool(args[1]) ? 1 : 0;
++    RValue modeArgs[2] = { args[0], args[2] };
++    builtin_sprite_set_bbox_mode(ctx, modeArgs, 2);
++    if (RValue_toInt32(args[2]) == 2) {
++        RValue bb[5] = { args[0], args[3], args[4], args[5], args[6] };
++        builtin_sprite_set_bbox(ctx, bb, 5);
++    }
++    if (RValue_toInt32(args[7]) == 1 && spr->masks != nullptr) {
++        spr->masks = nullptr; // rectangle: collisions fall back to the bounding box
++        spr->maskCount = 0;
++    }
++    return RValue_makeUndefined();
++}
++
++// json_stringify(value, [pretty]): structs, arrays, strings, numbers, booleans; undefined and methods become null.
++typedef struct { char* data; size_t len; size_t cap; } Uf0Buf;
++static void uf0BufAppend(Uf0Buf* b, const char* s, size_t n) {
++    if (b->len + n + 1 > b->cap) {
++        b->cap = (b->len + n + 1) * 2;
++        b->data = (char *)safeRealloc(b->data, b->cap);
++    }
++    memcpy(b->data + b->len, s, n);
++    b->len += n;
++    b->data[b->len] = '\0';
++}
++static void uf0BufStr(Uf0Buf* b, const char* s) { uf0BufAppend(b, s, strlen(s)); }
++static void uf0JsonIndent(Uf0Buf* b, bool pretty, int depth) {
++    if (!pretty) return;
++    uf0BufStr(b, "\n");
++    for (int i = 0; i < depth; i++) uf0BufStr(b, "    ");
++}
++static void uf0JsonString(Uf0Buf* b, const char* s) {
++    uf0BufStr(b, "\"");
++    for (const unsigned char* p = (const unsigned char*) s; *p; p++) {
++        char tmp[8];
++        switch (*p) {
++            case '"': uf0BufStr(b, "\\\""); break;
++            case '\\': uf0BufStr(b, "\\\\"); break;
++            case '\n': uf0BufStr(b, "\\n"); break;
++            case '\r': uf0BufStr(b, "\\r"); break;
++            case '\t': uf0BufStr(b, "\\t"); break;
++            case '\b': uf0BufStr(b, "\\b"); break;
++            case '\f': uf0BufStr(b, "\\f"); break;
++            default:
++                if (*p < 0x20) { snprintf(tmp, sizeof(tmp), "\\u%04x", *p); uf0BufStr(b, tmp); }
++                else uf0BufAppend(b, (const char*) p, 1);
++        }
++    }
++    uf0BufStr(b, "\"");
++}
++static void uf0JsonValue(VMContext* ctx, Uf0Buf* b, RValue v, bool pretty, int depth) {
++    char tmp[64];
++    if (depth > 64) { uf0BufStr(b, "null"); return; }
++    switch (v.type) {
++        case RVALUE_STRING: uf0JsonString(b, v.string != nullptr ? v.string : ""); break;
++        case RVALUE_INT32: case RVALUE_INT64: snprintf(tmp, sizeof(tmp), "%lld", (long long) (v.type == RVALUE_INT32 ? v.int32 : v.int64)); uf0BufStr(b, tmp); break;
++        case RVALUE_BOOL: uf0BufStr(b, RValue_toBool(v) ? "true" : "false"); break;
++        case RVALUE_REAL: {
++            GMLReal r = RValue_toReal(v);
++            if (r != r || r > 1e300 || r < -1e300) uf0BufStr(b, "null");
++            else if (floor(r) == r && fabs(r) < 1e15) { snprintf(tmp, sizeof(tmp), "%.0f", r); uf0BufStr(b, tmp); }
++            else { snprintf(tmp, sizeof(tmp), "%.15g", r); uf0BufStr(b, tmp); }
++            break;
++        }
++        case RVALUE_ASSETREF: snprintf(tmp, sizeof(tmp), "%d", RValue_toInt32(v)); uf0BufStr(b, tmp); break;
++        case RVALUE_ARRAY: {
++            int32_t n = GMLArray_length1D(v.array);
++            if (n == 0) { uf0BufStr(b, "[]"); break; }
++            uf0BufStr(b, "[");
++            for (int32_t i = 0; i < n; i++) {
++                if (i > 0) uf0BufStr(b, ",");
++                uf0JsonIndent(b, pretty, depth + 1);
++                uf0JsonValue(ctx, b, GMLArray_get(v.array, i), pretty, depth + 1);
++            }
++            uf0JsonIndent(b, pretty, depth);
++            uf0BufStr(b, "]");
++            break;
++        }
++        case RVALUE_STRUCT: {
++            Instance* st = v.structInst;
++            if (st == nullptr || IntRValueHashMap_count(&st->selfVars) == 0) { uf0BufStr(b, "{}"); break; }
++            uf0BufStr(b, "{");
++            bool first = true;
++            for (uint32_t i = 0; i < st->selfVars.capacity; i++) {
++                IntRValueEntry* e = &st->selfVars.entries[i];
++                if (e->key == INT_RVALUE_HASHMAP_EMPTY_KEY) continue;
++                const char* name = VM_getVariableNameByVarId(ctx, e->key);
++                if (name == nullptr) continue;
++                if (!first) uf0BufStr(b, ",");
++                first = false;
++                uf0JsonIndent(b, pretty, depth + 1);
++                uf0JsonString(b, name);
++                uf0BufStr(b, pretty ? ": " : ":");
++                RValue weak = e->value; weak.ownsReference = false;
++                uf0JsonValue(ctx, b, weak, pretty, depth + 1);
++            }
++            uf0JsonIndent(b, pretty, depth);
++            uf0BufStr(b, "}");
++            break;
++        }
++        default: uf0BufStr(b, "null"); break;
++    }
++}
++static RValue builtin_json_stringify(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("json_stringify", 1, RValue_makeUndefined());
++    Uf0Buf b = {0};
++    uf0BufStr(&b, "");
++    uf0JsonValue(ctx, &b, args[0], argCount > 1 && RValue_toBool(args[1]), 0);
++    return RValue_makeOwnedString(b.data);
++}
++
++// time_source_*: backed by the call_later entries (runner->callLaterEntries), ticked in Runner_step.
++// Parents are ignored: every source behaves like a child of time_source_game / time_source_global.
++#if IS_WAD17_OR_HIGHER_ENABLED
++static CallLaterEntry* uf0FindTimeSource(Runner* runner, RValue handle) {
++    int32_t id = RValue_toInt32(handle);
++    size_t count = arrlenu(runner->callLaterEntries);
++    for (size_t i = 0; i < count; i++) {
++        CallLaterEntry* e = &runner->callLaterEntries[i];
++        if (e->isTimeSource && e->id == id) return e;
++    }
++    return nullptr;
++}
++
++// time_source_create(parent, period, units, callback, [args], [reps], [expiry])
++static RValue builtin_time_source_create(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_create", 4, RValue_makeReal(-1.0));
++    Runner* runner = ctx->runner;
++    if (args[3].type != RVALUE_METHOD && args[3].type != RVALUE_INT32 && args[3].type != RVALUE_REAL) return RValue_makeReal(-1.0);
++    CallLaterEntry entry = {0};
++    entry.id = runner->nextCallLaterId++;
++    entry.isTimeSource = true;
++    entry.state = 0; // time_source_state_initial
++    entry.units = RValue_toInt32(args[2]); // 0 = seconds, 1 = frames
++    entry.period = RValue_toReal(args[1]);
++    entry.callback = RValue_makeIndependent(args[3]);
++    entry.args = argCount > 4 && args[4].type == RVALUE_ARRAY ? RValue_makeIndependent(args[4]) : RValue_makeUndefined();
++    entry.repetitions = argCount > 5 ? RValue_toInt32(args[5]) : 1;
++    arrput(runner->callLaterEntries, entry);
++    return RValue_makeReal((GMLReal) entry.id);
++}
++
++static RValue builtin_time_source_start(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_start", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e == nullptr) return RValue_makeUndefined();
++    if (e->state == 2) { e->active = true; e->state = 1; return RValue_makeUndefined(); } // paused: resume
++    if (e->state == 1) return RValue_makeUndefined();
++    e->active = true; e->state = 1; e->elapsed = 0.0; e->repsDone = 0;
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_stop(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_stop", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e == nullptr) return RValue_makeUndefined();
++    e->active = false; e->state = 3; e->elapsed = 0.0; e->repsDone = 0;
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_pause(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_pause", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e != nullptr && e->state == 1) { e->active = false; e->state = 2; }
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_resume(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_resume", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e != nullptr && e->state == 2) { e->active = true; e->state = 1; }
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_reset(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_reset", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e != nullptr) { e->elapsed = 0.0; e->repsDone = 0; }
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_destroy(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_destroy", 1, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e == nullptr) return RValue_makeUndefined();
++    e->active = false; e->isTimeSource = false; e->id = -1;
++    if (!e->executing) { RValue_free(&e->callback); RValue_free(&e->args); } // an executing source frees its copies itself
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_exists(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_exists", 1, RValue_makeBool(false));
++    return RValue_makeBool(uf0FindTimeSource(ctx->runner, args[0]) != nullptr);
++}
++static RValue builtin_time_source_get_state(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_get_state", 1, RValue_makeReal(-1.0));
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    return RValue_makeReal(e != nullptr ? (GMLReal) e->state : -1.0);
++}
++static RValue builtin_time_source_get_period(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_get_period", 1, RValue_makeReal(-1.0));
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    return RValue_makeReal(e != nullptr ? e->period : -1.0);
++}
++static RValue builtin_time_source_set_period(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_set_period", 2, RValue_makeUndefined());
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e != nullptr) e->period = RValue_toReal(args[1]);
++    return RValue_makeUndefined();
++}
++static RValue builtin_time_source_get_reps_remaining(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_get_reps_remaining", 1, RValue_makeReal(-1.0));
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    if (e == nullptr) return RValue_makeReal(-1.0);
++    return RValue_makeReal(e->repetitions < 0 ? -1.0 : (GMLReal) (e->repetitions - e->repsDone));
++}
++static RValue builtin_time_source_get_time_remaining(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("time_source_get_time_remaining", 1, RValue_makeReal(-1.0));
++    CallLaterEntry* e = uf0FindTimeSource(ctx->runner, args[0]);
++    return RValue_makeReal(e != nullptr ? e->period - e->elapsed : -1.0);
++}
++#endif
++
++// Harmless stubs: GPU texture-group residency, window chrome, screenshots, GC and Steam have nothing to do on this runner.
++STUB_RETURN_TRUE(texturegroup_load)
++STUB_RETURN_UNDEFINED(texturegroup_unload)
++STUB_RETURN_UNDEFINED(texturegroup_set_mode)
++STUB_RETURN_UNDEFINED(texture_flush)
++STUB_RETURN_UNDEFINED(audio_group_unload)
++STUB_RETURN_UNDEFINED(surface_depth_disable)
++STUB_RETURN_UNDEFINED(font_add_enable_aa)
++STUB_RETURN_UNDEFINED(window_enable_borderless_fullscreen)
++STUB_RETURN_UNDEFINED(window_set_showborder)
++STUB_RETURN_UNDEFINED(screen_save)
++STUB_RETURN_UNDEFINED(gc_collect)
++STUB_RETURN_FALSE(steam_is_overlay_activated)
++STUB_RETURN_FALSE(steam_reset_all_stats_achievements)
++STUB_RETURN_VALUE(font_add, -1.0) // TTF loading is not supported; UFO 50 only uses it for its Japanese kanji font
++
++static void uf0RegisterBuiltins(VMContext* ctx) {
++    VM_registerBuiltin(ctx, "ds_grid_value_exists", builtin_ds_grid_value_exists);
++    VM_registerBuiltin(ctx, "ds_grid_value_x", builtin_ds_grid_value_x);
++    VM_registerBuiltin(ctx, "ds_grid_value_y", builtin_ds_grid_value_y);
++    VM_registerBuiltin(ctx, "ds_grid_clear", builtin_ds_grid_clear);
++    VM_registerBuiltin(ctx, "ds_grid_get_sum", builtin_ds_grid_get_sum);
++    VM_registerBuiltin(ctx, "ds_grid_get_min", builtin_ds_grid_get_min);
++    VM_registerBuiltin(ctx, "string_trim", builtin_string_trim);
++    VM_registerBuiltin(ctx, "array_shift", builtin_array_shift);
++    VM_registerBuiltin(ctx, "script_exists", builtin_script_exists);
++    VM_registerBuiltin(ctx, "db_to_lin", builtin_db_to_lin);
++    VM_registerBuiltin(ctx, "show_message", builtin_show_message);
++    VM_registerBuiltin(ctx, "variable_struct_remove", builtin_variable_struct_remove);
++    VM_registerBuiltin(ctx, "struct_remove", builtin_variable_struct_remove);
++    VM_registerBuiltin(ctx, "file_text_open_append", builtin_file_text_open_append);
++    VM_registerBuiltin(ctx, "layer_tile_exists", builtin_layer_tile_exists);
++    VM_registerBuiltin(ctx, "layer_tile_region", builtin_layer_tile_region);
++    VM_registerBuiltin(ctx, "mp_grid_add_instances", builtin_mp_grid_add_instances);
++    VM_registerBuiltin(ctx, "collision_point_list", builtin_collision_point_list);
++    VM_registerBuiltin(ctx, "sprite_duplicate", builtin_sprite_duplicate);
++    VM_registerBuiltin(ctx, "sprite_collision_mask", builtin_sprite_collision_mask);
++    VM_registerBuiltin(ctx, "json_stringify", builtin_json_stringify);
++#if IS_WAD17_OR_HIGHER_ENABLED
++    VM_registerBuiltin(ctx, "time_source_create", builtin_time_source_create);
++    VM_registerBuiltin(ctx, "time_source_start", builtin_time_source_start);
++    VM_registerBuiltin(ctx, "time_source_stop", builtin_time_source_stop);
++    VM_registerBuiltin(ctx, "time_source_pause", builtin_time_source_pause);
++    VM_registerBuiltin(ctx, "time_source_resume", builtin_time_source_resume);
++    VM_registerBuiltin(ctx, "time_source_reset", builtin_time_source_reset);
++    VM_registerBuiltin(ctx, "time_source_destroy", builtin_time_source_destroy);
++    VM_registerBuiltin(ctx, "time_source_exists", builtin_time_source_exists);
++    VM_registerBuiltin(ctx, "time_source_get_state", builtin_time_source_get_state);
++    VM_registerBuiltin(ctx, "time_source_get_period", builtin_time_source_get_period);
++    VM_registerBuiltin(ctx, "time_source_set_period", builtin_time_source_set_period);
++    VM_registerBuiltin(ctx, "time_source_get_reps_remaining", builtin_time_source_get_reps_remaining);
++    VM_registerBuiltin(ctx, "time_source_get_time_remaining", builtin_time_source_get_time_remaining);
++#endif
++    VM_registerBuiltin(ctx, "texturegroup_load", builtin_texturegroup_load);
++    VM_registerBuiltin(ctx, "texturegroup_unload", builtin_texturegroup_unload);
++    VM_registerBuiltin(ctx, "texturegroup_set_mode", builtin_texturegroup_set_mode);
++    VM_registerBuiltin(ctx, "texture_flush", builtin_texture_flush);
++    VM_registerBuiltin(ctx, "audio_group_unload", builtin_audio_group_unload);
++    VM_registerBuiltin(ctx, "surface_depth_disable", builtin_surface_depth_disable);
++    VM_registerBuiltin(ctx, "font_add_enable_aa", builtin_font_add_enable_aa);
++    VM_registerBuiltin(ctx, "window_enable_borderless_fullscreen", builtin_window_enable_borderless_fullscreen);
++    VM_registerBuiltin(ctx, "window_set_showborder", builtin_window_set_showborder);
++    VM_registerBuiltin(ctx, "screen_save", builtin_screen_save);
++    VM_registerBuiltin(ctx, "gc_collect", builtin_gc_collect);
++    VM_registerBuiltin(ctx, "steam_is_overlay_activated", builtin_steam_is_overlay_activated);
++    VM_registerBuiltin(ctx, "steam_reset_all_stats_achievements", builtin_steam_reset_all_stats_achievements);
++    VM_registerBuiltin(ctx, "font_add", builtin_font_add);
++}
++
+ // Host query (Twinport): reads one cell of a ds_grid that a live instance keeps in a self variable, without running any GML.
+ // Must be called from the render thread (the same thread that runs Runner_step). Returns false when the object, instance, variable or cell does not exist or is not numeric.
+ bool VMBuiltins_peekObjectGridCell(Runner* runner, const char* objectName, const char* varName, int32_t x, int32_t y, double* out) {
+@@ -26490,4 +27097,5 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "video_get_status", builtin_video_get_status);
+     VM_registerBuiltin(ctx, "video_get_duration", builtin_video_get_duration);
+     VM_registerBuiltin(ctx, "video_get_position", builtin_video_get_position);
++    uf0RegisterBuiltins(ctx);
+ }

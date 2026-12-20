@@ -1,0 +1,37 @@
+From 5905d3e9bd12556022b092c95da398bee99c6a1f Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 09:19:22 +0100
+Subject: [PATCH 17/20] json_parse: accept a trailing comma in objects and
+ arrays (as GameMaker does)
+
+---
+ src/json_reader.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/json_reader.c b/src/json_reader.c
+index 82f1926..4012b6a 100644
+--- a/src/json_reader.c
++++ b/src/json_reader.c
+@@ -159,6 +159,10 @@ static JsonValue* parseArray(JsonParser* parser) {
+ 
+     while (true) {
+         skipWhitespace(parser);
++        if (peek(parser) == ']' && value->array.count > 0) { // trailing comma
++            advance(parser);
++            return value;
++        }
+         JsonValue* item = parseValue(parser);
+         if (item == nullptr) {
+             JsonReader_free(value);
+@@ -208,6 +212,11 @@ static JsonValue* parseObject(JsonParser* parser) {
+ 
+     while (true) {
+         skipWhitespace(parser);
++        // GameMaker's JSON parser tolerates a trailing comma (UFO 50's localisation files have one).
++        if (peek(parser) == '}' && value->object.count > 0) {
++            advance(parser);
++            return value;
++        }
+         if (peek(parser) != '"') {
+             logWarn("JsonReader: expected string key in object\n");
+             JsonReader_free(value);

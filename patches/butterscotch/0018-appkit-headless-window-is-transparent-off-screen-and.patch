@@ -1,0 +1,43 @@
+From 4d48b43f0d65d162d3e5334e3aeece849c476d01 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 09:19:22 +0100
+Subject: [PATCH 18/20] appkit: headless window is transparent, off-screen and
+ excluded from cycling; no controller discovery
+
+---
+ src/backends/appkit.m | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/backends/appkit.m b/src/backends/appkit.m
+index 46abef8..27e067f 100644
+--- a/src/backends/appkit.m
++++ b/src/backends/appkit.m
+@@ -631,8 +631,10 @@ bool platformInit(int32_t reqW, int32_t reqH, const char *title, bool headless,
+ 
+     [delegate setupMenu];
+ 
+-    if (@available(macOS 10.15, *)) {
+-        [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
++    if (!headless) {
++        if (@available(macOS 10.15, *)) {
++            [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
++        }
+     }
+ 
+     // Create OpenGL pixel format
+@@ -669,6 +671,15 @@ bool platformInit(int32_t reqW, int32_t reqH, const char *title, bool headless,
+         return false;
+ 
+     [window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
++    if (headless) {
++        // Headless: the window only exists to own the GL drawable. Keep it invisible, off every screen and out of window cycling, and skip controller discovery.
++        [window setAlphaValue:0.0];
++        [window setIgnoresMouseEvents:YES];
++        [window setExcludedFromWindowsMenu:YES];
++        [window setReleasedWhenClosed:NO];
++        [window setCollectionBehavior:NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorStationary];
++        [window setFrameOrigin:NSMakePoint(-20000, -20000)];
++    }
+     [window setTitle:[NSString stringWithFormat:@"%s", title]];
+     [window setAcceptsMouseMovedEvents:YES];
+ 

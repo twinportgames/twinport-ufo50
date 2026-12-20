@@ -1,0 +1,147 @@
+From 79c6bc91b966cb0eee508bd48ab711d723f04daa Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:53:25 +0100
+Subject: [PATCH] Add host queries: object array element and sprite frame RGBA
+ decoded from the user's data.win (Twinport)
+
+---
+ src/android/main.c | 71 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/vm_builtins.c  | 20 +++++++++++++
+ src/vm_builtins.h  |  1 +
+ 3 files changed, 92 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 1ccf725..00daa2f 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -15,6 +15,7 @@
+ #include "ma_audio_system.h"
+ #include "noop_audio_system.h"
+ #include "gl/gl_renderer.h"
++#include "image/image_decoder.h"
+ #include "stb_ds.h"
+ 
+ #include "log.h"
+@@ -237,6 +238,76 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekObjectReal)(JNIEnv* env, MAYBE_UNUSED jclas
+     return result;
+ }
+ 
++// Twinport: one numeric element of a 1D array in a self variable of an object's first live instance (NaN when unavailable). Render thread only.
++JNIEXPORT jdouble JNICALL JNI_FN(peekObjectArrayReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject, jstring jVar, jint index) {
++    Runner* runner = gRunner;
++    double result = 0.0 / 0.0;
++    if (runner == nullptr || runner->currentRoom == nullptr) return result;
++    const char* object = (*env)->GetStringUTFChars(env, jObject, nullptr);
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double value = 0.0;
++    if (VMBuiltins_peekObjectArrayReal(runner, object, var, index, &value)) result = value;
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    (*env)->ReleaseStringUTFChars(env, jObject, object);
++    return result;
++}
++
++// Twinport: the RGBA pixels of one sprite frame, decoded on the CPU from the texture page in the user's own data.win (the
++// renderer frees its copy of the page after uploading it, and the GPU is never read back). Returns 8 bytes (width and height as
++// little-endian int32) followed by width*height*4 RGBA bytes, laid out in the sprite's bounding box (transparent around the
++// trimmed image), or null when the sprite, frame or page is not available. Render thread only. Nothing is cached or written.
++JNIEXPORT jbyteArray JNICALL JNI_FN(copySpriteFrameRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint spriteIndex, jint frame) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->dataWin == nullptr || gCurrentDataWinPath == nullptr) return nullptr;
++    DataWin* dw = runner->dataWin;
++    if (0 > spriteIndex || (uint32_t) spriteIndex >= dw->sprt.count) return nullptr;
++    Sprite* sprite = &dw->sprt.sprites[spriteIndex];
++    if (0 > frame || (uint32_t) frame >= sprite->textureCount || sprite->tpagIndices == nullptr) return nullptr;
++    int32_t tpagIdx = sprite->tpagIndices[frame];
++    if (0 > tpagIdx || (uint32_t) tpagIdx >= dw->tpag.count) return nullptr;
++    TexturePageItem* tp = &dw->tpag.items[tpagIdx];
++    if (!tp->present || 0 > tp->texturePageId || (uint32_t) tp->texturePageId >= dw->txtr.count) return nullptr;
++    Texture* tex = &dw->txtr.textures[tp->texturePageId];
++    if (tex->blobOffset == 0 || tex->blobSize == 0 || tex->externalPath != nullptr) return nullptr;
++
++    uint8_t* blob = tex->blobData;
++    uint8_t* owned = nullptr;
++    if (blob == nullptr) {
++        FILE* f = fopen(gCurrentDataWinPath, "rb");
++        if (f == nullptr) return nullptr;
++        owned = (uint8_t*) malloc(tex->blobSize);
++        bool ok = owned != nullptr && fseek(f, (long) tex->blobOffset, SEEK_SET) == 0 && fread(owned, 1, tex->blobSize, f) == tex->blobSize;
++        fclose(f);
++        if (!ok) { free(owned); return nullptr; }
++        blob = owned;
++    }
++    int pw = 0, ph = 0;
++    uint8_t* page = ImageDecoder_decodeToRgba(blob, tex->blobSize, DataWin_isVersionAtLeast(dw, 2022, 5, 0, 0), &pw, &ph);
++    free(owned);
++    if (page == nullptr) return nullptr;
++
++    int bw = tp->boundingWidth, bh = tp->boundingHeight;
++    if (bw <= 0 || bh <= 0 || bw > 1024 || bh > 1024) { free(page); return nullptr; }
++    size_t total = 8 + (size_t) bw * bh * 4;
++    uint8_t* out = (uint8_t*) calloc(1, total);
++    if (out == nullptr) { free(page); return nullptr; }
++    out[0] = bw & 0xFF; out[1] = (bw >> 8) & 0xFF; out[4] = bh & 0xFF; out[5] = (bh >> 8) & 0xFF;
++    for (int y = 0; y < tp->sourceHeight; y++) {
++        int dy = tp->targetY + y, sy = tp->sourceY + y;
++        if (dy < 0 || dy >= bh || sy >= ph) continue;
++        for (int x = 0; x < tp->sourceWidth; x++) {
++            int dx = tp->targetX + x, sx = tp->sourceX + x;
++            if (dx < 0 || dx >= bw || sx >= pw) continue;
++            memcpy(out + 8 + ((size_t) dy * bw + dx) * 4, page + ((size_t) sy * pw + sx) * 4, 4);
++        }
++    }
++    free(page);
++    jbyteArray result = (*env)->NewByteArray(env, (jsize) total);
++    if (result != nullptr) (*env)->SetByteArrayRegion(env, result, 0, (jsize) total, (const jbyte*) out);
++    free(out);
++    return result;
++}
++
+ JNIEXPORT jint JNICALL JNI_FN(countObjectInstances)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return 0;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index e4276dd..32d87b7 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24835,6 +24835,26 @@ bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, co
+     return true;
+ }
+ 
++// Host query (Twinport): one numeric element of a 1D array held in a self variable of the first live instance of an object. Render thread only.
++bool VMBuiltins_peekObjectArrayReal(struct Runner* runner, const char* objectName, const char* varName, int32_t index, double* out) {
++    if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return false;
++    int32_t objIndex = -1;
++    repeat(runner->dataWin->objt.count, i) {
++        const char* name = runner->dataWin->objt.objects[i].name;
++        if (name != nullptr && strcmp(name, objectName) == 0) { objIndex = (int32_t) i; break; }
++    }
++    if (objIndex < 0 || arrlen(runner->instancesByObject[objIndex]) == 0) return false;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue arr = Instance_getSelfVar(runner->instancesByObject[objIndex][0], ctx->varNameMap[slot].value);
++    if (arr.type != RVALUE_ARRAY || arr.array == nullptr || 0 > index || index >= GMLArray_length1D(arr.array)) return false;
++    RValue v = GMLArray_getOnArrayRef(&arr, index);
++    if (v.type != RVALUE_REAL && v.type != RVALUE_INT32) return false;
++    *out = (double) RValue_toReal(v);
++    return true;
++}
++
+ // Host query (Twinport): number of live instances of the named object (0 when the object does not exist). Render thread only.
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName) {
+     if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return 0;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 8252286..8da24f7 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -301,6 +301,7 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName);
+ 
+ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out);
++bool VMBuiltins_peekObjectArrayReal(struct Runner* runner, const char* objectName, const char* varName, int32_t index, double* out);
+ bool VMBuiltins_peekObjectReal(struct Runner* runner, const char* objectName, const char* varName, double* out);
+ 
+ #endif /* _BS_VM_BUILTINS_H_ */
+-- 
+2.50.1 (Apple Git-155)
+
