@@ -63,6 +63,15 @@ object ButterscotchNative {
     /** Twinport (patch 0026): sets a numeric global scalar that already holds a number. Render thread only, between frames. */
     external fun pokeGlobalReal(varName: String, value: Double): Boolean
 
+    /** Twinport (patch 0027): one string of a ds_map (the game's text table global.TEXT_META; its id is [peekGlobalReal]), or null. */
+    external fun peekMapString(mapId: Int, key: String): String?
+
+    /** Twinport (patch 0027): one string element of a global 1D array (global.mGameTitle), or null. */
+    external fun peekGlobalArrayString(varName: String, index: Int): String?
+
+    /** Twinport (patch 0027): a numeric variable (or the builtin x and y) of every live instance of an object, in creation order; at most 256. */
+    external fun peekAllInstancesReal(objectName: String, varName: String): DoubleArray?
+
     /** Runs a GML script by name with no arguments (render thread, between frames). False when the game has no such script. */
     external fun callScript(name: String): Boolean
 

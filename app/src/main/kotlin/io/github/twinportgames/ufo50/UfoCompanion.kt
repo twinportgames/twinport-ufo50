@@ -3,6 +3,7 @@ package io.github.twinportgames.ufo50
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
+import io.github.twinportgames.ufo50.engine.GameText
 import io.github.twinportgames.ufo50.engine.RunnerSnapshot
 
 /** The look of the single-screen drawer's tab (the only app chrome left; the companion itself is native-style). Colours are our own. */
@@ -16,8 +17,10 @@ interface CompanionHost {
     val wide: Boolean
     fun fpsEnabled(): Boolean
     fun dataWinPath(): String
-    /** Moves the hub cursor (global selGame) to [slot]; only called while the hub is up and its order is known. */
-    fun moveHubCursor(slot: Int)
+    /** Moves the hub cursor (global selGame) to the game whose iconID is [iconId]; only called while the hub is up. */
+    fun moveHubCursor(iconId: Int)
+    /** The game's own text for hub game [iconId], or null until it has been read. */
+    fun gameText(iconId: Int): GameText?
 }
 
 /**
@@ -28,7 +31,7 @@ interface CompanionHost {
 class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val shelf = ShelfModel()
     private var tab = Tab.INFO
-    private var hub = HubProbe.State(false, null, null, null)
+    private var hub = HubProbe.State(false, null, null, 0)
     private var fps = 0
     private var shownGame = 0
 
@@ -40,9 +43,10 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     /** Called about every 200 ms with the latest values the render thread published. */
     fun onSnapshot(s: RunnerSnapshot) {
         fps = s.fps
-        hub = HubProbe.parse(s.globals, s.presence)
+        hub = HubProbe.parse(s.globals, s.presence, s.icons)
+        hub.order?.let { if (it.ids != shelf.order.ids) shelf.setOrder(it) }
         val c = hub.cursor
-        if (hub.up && hub.orderKnown && c != null) { shelf.followCursor(HubOrder.DEFAULT.idAt(c)); shownGame = shelf.selectedId }
+        if (hub.up && c != null) { shelf.followCursor(c); shownGame = c }
         v.invalidate(); v.kick()
     }
 
@@ -64,7 +68,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, host.gameText(shownGame + hub.base)))
         }
 
         override fun onHit(id: Int) {
@@ -89,7 +93,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
                         val r = shelf.up(x, tMs)
                         if (r is ShelfModel.Result.Select) {
                             shownGame = r.gameId
-                            if (hub.up && hub.orderKnown) host.moveHubCursor(HubOrder.DEFAULT.cursorFor(r.gameId))
+                            if (hub.up) host.moveHubCursor(hub.toGameValue(r.gameId))
                         }
                     }
                     MotionEvent.ACTION_CANCEL -> { shelfTouch = false; shelf.cancel() }

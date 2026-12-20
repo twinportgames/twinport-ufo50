@@ -1,18 +1,15 @@
 # The hub's state, as found in the game's code
 
-Read from the disassembly of the pinned build's `data.win` (object `oLibrary`, the 50-cartridge hub). Names are the game's own.
+Read from the disassembly of the pinned build's `data.win` (object `oLibrary`, the 50-cartridge hub, and `oIcon`, one per cartridge). Names are the game's own. Items marked (device) are what the code says and still need a look on the Duo.
 
 | What | Where | Used for |
 |---|---|---|
-| The hub is up | an instance of object `oLibrary` exists | the companion shelf and INFO follow the hub only while it is up |
-| The hub cursor | `global.selGame` (numeric; the grid is `CART_COLS` wide, and the object copies it to its own `selCart` every step) | the shelf follows it; a tap on a cartridge writes it (patch 0026, `pokeGlobalReal`) |
-| The sort in use | `global.selSort`; the player cycles it with left and right in the sort menu, wrapping at `global.SORT_TOTAL`; it starts at `global.sortDefault` | the shelf must show the order the grid shows |
-| The sorted order | the hub instance's `sortMap` (a ds_map: icon instance id to position) and `sortCategory` (a ds_list of positions), rebuilt in `oLibrary_Other_15` on every sort change | not read yet |
-| Per-game text | `global.TEXT_META`, a ds_map with keys such as `game_name_N`, `game_description_N`, `game_history_N`, filled by `scrLoadInternalText` | not read yet (the INFO tab needs a string host query) |
+| The hub is up | an instance of `oLibrary` exists | the shelf and INFO follow the hub only while it is up |
+| The hub cursor | `global.selGame` is a game's `iconID`, not a grid slot: `scrSelectCart(id)` marks the `oIcon` whose `iconID` equals it as selected, and `oLibrary` copies it to its own `selCart` each step (device: whether iconIDs count from 0 or 1; the app takes the smallest iconID as the base) | the shelf follows it; a tap writes it (patch 0026, `pokeGlobalReal`) |
+| The grid order under the current sort | the positions (`x`, `y`) of the 50 `oIcon` instances, read row by row (patch 0027, `peekAllInstancesReal`); `oLibrary_Other_15` rebuilds `sortMap` and `sortCategory` and moves the icons on every sort change (`global.selSort`) | the shelf mirrors the top screen's sort live (device: positions during the sort animation) |
+| Name and year | `global.mGameTitle[iconID]` (string) and `global.mGameYear[iconID]`, set by each game's `scrNN_Meta` | header bars, under the shelf |
+| Description and history | `global.TEXT_META`, a ds_map with `game_name_N`, `game_description_N`, `game_history_N`, filled by `scrLoadInternalText` (patch 0027, `peekMapString`). The app finds N by matching `game_name_N` to `mGameTitle[iconID]`, trying N = iconID and iconID + 1 | INFO tab |
 
-## What the app does today
+Not read: the per-game controls text (the INFO and pause menus draw it from per-game scripts), so the CONTROLS tab still points to the game's own pause menu.
 
-- It reads `selGame`, `selSort`, `sortDefault` and the presence of `oLibrary` through the render thread's snapshot (`HubProbe`).
-- The shelf shows the default (number) order. Only while `selSort == sortDefault` does it follow the cursor and write it (`HubProbe.State.orderKnown`). Under any other sort it still scrolls and highlights, but it neither follows nor moves the hub cursor, because mapping a game to its slot would be wrong.
-- To lift that limit: add a host query that reads the instance's `sortMap` entry for an icon, or the `sortCategory` list plus the icon-to-position map, and build a `HubOrder` from it. `ShelfModel.setOrder` and `HubOrder` already map by game id, so nothing else changes.
-- To fill the INFO tab: add a host query for one string of a ds_map held in a global, and find how a game number maps to the `_N` suffix in `TEXT_META`.
+The shelf writes only `selGame`. The game's own step code moves `selCart` and the highlight; nothing here presses a button.

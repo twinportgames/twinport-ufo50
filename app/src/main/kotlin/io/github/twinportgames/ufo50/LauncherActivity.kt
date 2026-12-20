@@ -186,6 +186,9 @@ class LauncherActivity : Activity() {
 
     /** The second screen: the logo, the cartridge to spin, and the file status (or the steps before the first import). Touch only (ADR 0015). */
     private inner class LauncherCompanionView(context: Context) : NativeView(context, NativeFit.COMP_W, NativeFit.COMP_H) {
+        /** The ready screen is the small 160x120 canvas with the big cartridge; the steps and status cards use the 320x240 one. */
+        override fun onPrepare() { val small = mode == Mode.READY && UfoArtStore.art != null; canvasW = if (small) NativeFit.LAUNCH_W else NativeFit.COMP_W; canvasH = if (small) NativeFit.LAUNCH_H else NativeFit.COMP_H }
+
         private var running = false
         private var last = 0L
         private val frame = Runnable { running = false; step() }
@@ -219,7 +222,7 @@ class LauncherActivity : Activity() {
         override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
             if (UfoArtStore.art == null || mode != Mode.READY) return false
             when (action) {
-                MotionEvent.ACTION_DOWN -> { if (x !in 90..230 || y !in 110..210) return false; dragging = true; spin.down(x, tMs) }
+                MotionEvent.ACTION_DOWN -> { if (x !in 30..130 || y !in 20..95) return false; dragging = true; spin.down(x, tMs) }
                 MotionEvent.ACTION_MOVE -> if (dragging) spin.move(x, tMs) else return false
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; spin.up(tMs) } else return false
                 else -> return false

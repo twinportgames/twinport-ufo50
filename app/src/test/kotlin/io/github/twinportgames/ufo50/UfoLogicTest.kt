@@ -167,24 +167,49 @@ class CartridgeSpinTest {
 }
 
 class HubProbeTest {
-    @Test fun readsTheHubState() {
-        val s = HubProbe.parse(doubleArrayOf(7.0, 2.0, 2.0), intArrayOf(1))
-        assertTrue(s.up); assertEquals(7, s.cursor); assertTrue(s.orderKnown)
+    /** 50 icons ten to a row, ids placed by [idAt] (slot to id), ids offset by [base]. */
+    private fun grid(base: Int = 0, idAt: (Int) -> Int = { it }): DoubleArray = DoubleArray(150).also { a ->
+        // Created in a different order than the slots, like the game's instances.
+        for (k in 0 until 50) { val slot = (k * 7) % 50; a[k * 3] = (idAt(slot) + base).toDouble(); a[k * 3 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 3 + 2] = 8.0 + 38.0 * (slot / 10) }
     }
 
-    @Test fun anotherSortMeansTheOrderIsNotKnown() {
-        val s = HubProbe.parse(doubleArrayOf(7.0, 3.0, 2.0), intArrayOf(1))
-        assertEquals(7, s.cursor); assertFalse(s.orderKnown)
+    @Test fun readsTheHubStateInNumberOrder() {
+        val s = HubProbe.parse(doubleArrayOf(7.0), intArrayOf(1), grid())
+        assertTrue(s.up); assertEquals(7, s.cursor); assertTrue(s.orderKnown)
+        assertEquals((0..49).toList(), s.order!!.ids)
+    }
+
+    @Test fun anotherSortGivesAnotherOrderMappedByGameId() {
+        val reversed = grid { 49 - it }
+        val s = HubProbe.parse(doubleArrayOf(7.0), intArrayOf(1), reversed)
+        assertEquals((49 downTo 0).toList(), s.order!!.ids)
+        assertEquals(42, s.order!!.cursorFor(7)) // game 7 sits in slot 42 under this sort
+        val rot = grid { (it + 5) % 50 }
+        assertEquals(45, HubProbe.parse(doubleArrayOf(0.0), intArrayOf(1), rot).order!!.cursorFor(0))
+    }
+
+    @Test fun idsCountingFromOneAreNormalised() {
+        val s = HubProbe.parse(doubleArrayOf(8.0), intArrayOf(1), grid(base = 1))
+        assertEquals(1, s.base); assertEquals(7, s.cursor); assertEquals(8, s.toGameValue(7))
+        assertEquals((0..49).toList(), s.order!!.ids)
+    }
+
+    @Test fun incompleteIconsMeanNoOrder() {
+        val g = grid().copyOf(147)
+        val s = HubProbe.parse(doubleArrayOf(3.0), intArrayOf(1), g)
+        assertNull(s.order); assertFalse(s.orderKnown); assertEquals(3, s.cursor)
+        val dup = grid(); dup[3] = dup[0]
+        assertNull(HubProbe.orderFromIcons(dup))
     }
 
     @Test fun noHubMeansNothingIsKnown() {
-        val s = HubProbe.parse(doubleArrayOf(Double.NaN, Double.NaN, Double.NaN), intArrayOf(0))
+        val s = HubProbe.parse(doubleArrayOf(Double.NaN), intArrayOf(0))
         assertFalse(s.up); assertNull(s.cursor); assertFalse(s.orderKnown)
     }
 
     @Test fun cursorOutOfRangeIsIgnored() {
-        assertNull(HubProbe.parse(doubleArrayOf(50.0, 0.0, 0.0), intArrayOf(1)).cursor)
-        assertNull(HubProbe.parse(doubleArrayOf(-1.0, 0.0, 0.0), intArrayOf(1)).cursor)
+        assertNull(HubProbe.parse(doubleArrayOf(50.0), intArrayOf(1)).cursor)
+        assertNull(HubProbe.parse(doubleArrayOf(-1.0), intArrayOf(1)).cursor)
     }
 
     @Test fun shortArraysDoNotCrash() = assertFalse(HubProbe.parse(DoubleArray(0), IntArray(0)).up)

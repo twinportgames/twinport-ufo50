@@ -229,28 +229,44 @@ class CartridgeSpin {
 }
 
 /**
- * What the companion reads of the hub, from the render thread's snapshot (RunnerHost probes): the hub object's presence, the cursor
- * global `selGame` and the sort globals `selSort` and `sortDefault` (found in the game's oLibrary code; see docs/hub-state.md).
+ * What the companion reads of the hub, from the render thread's snapshot: the presence of the hub object, the cursor global `selGame`
+ * (a game's `iconID`, see docs/hub-state.md) and the hub's icons (object `oIcon`: iconID, x, y). The order the grid shows, under whatever
+ * sort the player picked, is the icons' positions read row by row, so the shelf mirrors it live without a shelf-only sort.
  */
 object HubProbe {
     const val HUB_OBJECT = "oLibrary"
+    const val ICON_OBJECT = "oIcon"
     const val CURSOR = "selGame"
-    val GLOBALS = listOf(CURSOR, "selSort", "sortDefault")
+    val GLOBALS = listOf(CURSOR)
     val OBJECTS = listOf(HUB_OBJECT)
 
-    class State(val up: Boolean, val cursor: Int?, val sort: Int?, val defaultSort: Int?) {
-        /**
-         * True while the shelf's default (number) order is the order the hub grid shows. The game's sorted order itself is not readable yet
-         * (it is built in oLibrary's sortMap and sortCategory), so only the sort the game starts with counts as known (flagged for veto).
-         */
-        val orderKnown get() = up && sort != null && sort == defaultSort
+    /**
+     * [cursor] and the ids in [order] are game ids 0..49; [base] is what the game adds to them (the smallest iconID it uses, 0 or 1), so
+     * a write to the game is `gameId + base`. [order] is null until all 50 icons have been read.
+     */
+    class State(val up: Boolean, val cursor: Int?, val order: HubOrder?, val base: Int) {
+        val orderKnown get() = up && order != null
+        fun toGameValue(gameId: Int) = gameId + base
     }
 
-    private fun Double.asInt(): Int? = if (isNaN() || isInfinite()) null else toInt()
+    /** Rows of the grid are 8 px apart at the least; icons are sorted by row, then by column. */
+    private const val ROW = 8
 
-    fun parse(globals: DoubleArray, presence: IntArray): State = State(
-        up = presence.firstOrNull()?.let { it > 0 } ?: false,
-        cursor = globals.getOrNull(0)?.asInt()?.takeIf { it in 0 until HubOrder.GAMES },
-        sort = globals.getOrNull(1)?.asInt(), defaultSort = globals.getOrNull(2)?.asInt(),
-    )
+    /** The grid's order from the icons' (iconID, x, y) triples, or null unless there are exactly 50 distinct ids forming one run of 50. */
+    fun orderFromIcons(icons: DoubleArray): Pair<Int, HubOrder>? {
+        if (icons.size != HubOrder.GAMES * 3 || icons.any { it.isNaN() || it.isInfinite() }) return null
+        val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 3].toInt(), icons[it * 3 + 1], icons[it * 3 + 2]) }
+        val base = items.minOf { it.first }
+        if (items.map { it.first }.toSet() != (base until base + HubOrder.GAMES).toSet()) return null
+        val sorted = items.sortedWith(compareBy({ Math.floorDiv(it.third.toInt(), ROW) }, { it.second }))
+        return base to HubOrder(sorted.map { it.first - base })
+    }
+
+    fun parse(globals: DoubleArray, presence: IntArray, icons: DoubleArray = DoubleArray(0)): State {
+        val up = presence.firstOrNull()?.let { it > 0 } ?: false
+        val o = orderFromIcons(icons)
+        val base = o?.first ?: 0
+        val cursor = globals.getOrNull(0)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.minus(base)?.takeIf { it in 0 until HubOrder.GAMES }
+        return State(up, cursor, o?.second, base)
+    }
 }

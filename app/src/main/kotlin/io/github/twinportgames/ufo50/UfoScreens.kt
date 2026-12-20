@@ -5,6 +5,7 @@ import io.github.twinportgames.ufo50.UfoColors.K
 import io.github.twinportgames.ufo50.UfoColors.LAVENDER
 import io.github.twinportgames.ufo50.UfoColors.WHITE
 import io.github.twinportgames.ufo50.UfoColors.YELLOW
+import io.github.twinportgames.ufo50.engine.GameText
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -16,6 +17,7 @@ class CompanionModel(
     val hubUp: Boolean = false,         // the 50-cartridge hub is on the top screen
     val shelf: ShelfModel? = null,
     val selectedGame: Int = 0,          // 0-based game id shown on the INFO tab
+    val text: GameText? = null,         // the game's own text for it, once read
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -96,17 +98,16 @@ object UfoScreens {
 
     /** Launcher companion, idle: the logo, the cartridge the player can spin (ADR 0017), the file status in the info bar. */
     fun launcherCompanion(p: Pen, a: UfoArt, spin: CartridgeSpin, status: String?) {
-        libraryBg(p, a, NativeFit.COMP_W, NativeFit.COMP_H)
-        p.bitmap(a.logo, 96, 14)
+        libraryBg(p, a, NativeFit.LAUNCH_W, NativeFit.LAUNCH_H)
         cartridgeSpinning(p, a, spin)
-        if (status != null) infoSegment(p, a, 4, 216, 312, status)
+        if (status != null) infoSegment(p, a, 4, 100, 152, status.take(17))
     }
 
     /** The cartridge turned [spin].angle about its vertical axis: columns sampled nearest, the back plain. */
     fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin) {
         val front = a.cartridge(0, lit = true, webbed = false)
         val c = cos(spin.angle.toDouble()); val w = (front.width * abs(c)).roundToInt().coerceAtLeast(1)
-        val x0 = 160 - w / 2; val y = 148
+        val x0 = NativeFit.LAUNCH_W / 2 - w / 2; val y = 34
         // Scale the cartridge sideways by repainting its columns one pixel wide: nearest sampling keeps the pixels the game's.
         val src = IntArray(front.width * front.height); front.getPixels(src, 0, front.width, 0, 0, front.width, front.height)
         for (x in 0 until w) {
@@ -119,7 +120,6 @@ object UfoScreens {
                 if (shown ushr 24 != 0) p.rect(x0 + x, y + yy, x0 + x, y + yy, shown)
             }
         }
-        p.hit(100, 120, 220, 200, UfoLayout.ID_SHELF + 1) // the spin area; the gesture itself goes through onCanvasTouch
     }
 
     // ---- companion in the game ----
@@ -154,14 +154,25 @@ object UfoScreens {
 
     private fun number(n: Int) = "%02d".format(n + 1)
 
+    private fun title(m: CompanionModel, id: Int) = number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
+
     private fun info(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
-        header(p, a, "NO. ${number(m.selectedGame)}", null, m.fps)
+        val t = m.text
+        header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
         p.bitmap(a.cartridge(m.selectedGame, lit = false, webbed = true), 14, 34)
-        // The game's own text for this cartridge (name, year, description, history) is not read from data.win yet: only what is
-        // certain is shown, the number and the cartridge as the hub draws it.
-        text(p, a.tall, 56, 38, "CARTRIDGE ${number(m.selectedGame)}")
+        var y = 36
+        fun heading(icon: Int, label: String, x: Int, yy: Int) { p.bitmap(a.infoIcons[icon], x, yy); text(p, a.normal, x + 22, yy + 1, label, YELLOW) }
+        val desc = t?.description; val hist = t?.history
+        if (desc != null) {
+            heading(0, "DESCRIPTION", 56, y)
+            wrap(desc.uppercase(), 30).take(3).forEachIndexed { i, l -> text(p, a.normal, 56, y + 14 + i * 10, l) }
+        }
+        if (hist != null) {
+            heading(6, "HISTORY", 14, 80)
+            wrap(hist.uppercase(), 36).take(11).forEachIndexed { i, l -> text(p, a.normal, 14, 94 + i * 10, l) }
+        }
     }
 
     private fun controls(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
@@ -178,7 +189,7 @@ object UfoScreens {
     private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
         val s = m.shelf
-        header(p, a, if (s != null) "NO. ${number(s.selectedId)}" else "NO. --", null, m.fps)
+        header(p, a, if (s != null) title(m, s.selectedId) else "", m.text?.year?.toString(), m.fps)
         val plankY = 128
         p.rect(0, plankY, w - 1, plankY, WHITE); p.rect(0, plankY + 1, w - 1, plankY + 5, 0xFF7840C8.toInt()); p.rect(0, plankY + 6, w - 1, plankY + 8, K)
         if (s == null) return
@@ -191,8 +202,9 @@ object UfoScreens {
         }
         p.bitmap(a.arrow, 2, plankY - 28)
         p.bitmap(flipped(a.arrow), 302, plankY - 28)
-        val line = "${s.selectedSlot + 1} OF ${s.count}"
-        textCenter(p, a.normal, w / 2, plankY + 22, line, LAVENDER)
+        // Under the plank: the selected game's name in the tall font, and its number and year.
+        m.text?.name?.let { textCenter(p, a.tall, w / 2, plankY + 20, it.uppercase()) }
+        textCenter(p, a.normal, w / 2, plankY + 44, "NO. ${number(s.selectedId)}" + (m.text?.year?.let { "  $it" } ?: ""), LAVENDER)
         p.hit(0, plankY - 50, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
     }
 

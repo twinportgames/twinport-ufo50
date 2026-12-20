@@ -21,6 +21,7 @@ object UfoColors {
 object NativeFit {
     const val MAIN_W = 384; const val MAIN_H = 216   // the main screen picture (5x on the Duo's 1920x1080)
     const val COMP_W = 320; const val COMP_H = 240   // the companion picture (4x on the Duo's 1280x960)
+    const val LAUNCH_W = 160; const val LAUNCH_H = 120 // the launcher companion: 8x on the Duo's 1280x960, so the cartridge is drawn large
 
     fun scale(w: Int, h: Int, cw: Int, ch: Int): Int = minOf(w / cw, h / ch).coerceAtLeast(1)
 
@@ -80,7 +81,7 @@ class Pen(private val canvas: Canvas, private val hits: MutableList<Hit>) {
  * every touch in canvas pixels first (gestures such as the shelf's); returning true consumes it. Touches arrive already turned by
  * the parent if any, so hit testing is in the view's own upright space.
  */
-abstract class NativeView(context: Context, protected val canvasW: Int, protected val canvasH: Int) : View(context) {
+abstract class NativeView(context: Context, protected var canvasW: Int, protected var canvasH: Int) : View(context) {
     private var bitmap: Bitmap? = null
     private val hits = ArrayList<Hit>()
     private val dst = Rect()
@@ -91,7 +92,11 @@ abstract class NativeView(context: Context, protected val canvasW: Int, protecte
     protected open fun onHit(id: Int) {}
     protected open fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean = false
 
+    /** Called before every draw: a subclass may switch the canvas size (one whole-number scale per screen, but each screen picks its own). */
+    protected open fun onPrepare() {}
+
     override fun onDraw(c: Canvas) {
+        onPrepare()
         var b = bitmap
         if (b == null || b.width != canvasW || b.height != canvasH) { b = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888); bitmap = b }
         hits.clear()
@@ -105,6 +110,7 @@ abstract class NativeView(context: Context, protected val canvasW: Int, protecte
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        onPrepare()
         val (x, y) = NativeFit.toCanvas(e.x, e.y, width, height, canvasW, canvasH)
         if (onCanvasTouch(e.actionMasked, x, y, e.eventTime)) return true
         when (e.actionMasked) {

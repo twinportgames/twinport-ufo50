@@ -86,7 +86,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
             override val wide = wide
             override fun fpsEnabled() = settings.fpsCounter
             override fun dataWinPath() = File(paths.readManifest()?.dir ?: "", "data.win").path
-            override fun moveHubCursor(slot: Int) { runner?.setGlobalReal(HubProbe.CURSOR, slot.toDouble()) }
+            override fun moveHubCursor(iconId: Int) { runner?.setGlobalReal(HubProbe.CURSOR, iconId.toDouble()) }
+            override fun gameText(iconId: Int) = runner?.gameText(iconId)
         }
     }
 
@@ -103,7 +104,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         paths.activeSlotDir.mkdirs(); paths.logFile.parentFile?.mkdirs()
         val r = RunnerHost(
             File(manifest.dir, "data.win").path, paths.activeSlotDir.path, paths.logFile.path,
-            globalNames = HubProbe.GLOBALS, presenceObjects = HubProbe.OBJECTS,
+            globalNames = HubProbe.GLOBALS, presenceObjects = HubProbe.OBJECTS, iconObject = HubProbe.ICON_OBJECT,
             listener = this,
         )
         runner = r

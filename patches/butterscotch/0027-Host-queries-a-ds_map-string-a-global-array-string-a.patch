@@ -1,0 +1,148 @@
+From 2ebb18a0c95b39e36c6edc533e8f695a0c9401bd Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 22:43:34 +0100
+Subject: [PATCH] Host queries: a ds_map string, a global array string, and a
+ variable of every instance of an object (Twinport)
+
+For the companion: the game's text table (global.TEXT_META), the game titles (global.mGameTitle) and the hub's icons (oIcon: iconID, x, y). Render thread only.
+---
+ src/android/main.c | 41 ++++++++++++++++++++++++++++++++++
+ src/vm_builtins.c  | 55 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/vm_builtins.h  |  3 +++
+ 3 files changed, 99 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 1492bf3..652ead6 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -235,6 +235,47 @@ JNIEXPORT jboolean JNICALL JNI_FN(pokeGlobalReal)(JNIEnv* env, MAYBE_UNUSED jcla
+     return ok ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++// Twinport: one string of a ds_map (e.g. global.TEXT_META, whose id peekGlobalReal gives), or null. Render thread only.
++JNIEXPORT jstring JNICALL JNI_FN(peekMapString)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint mapId, jstring jKey) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return nullptr;
++    const char* key = (*env)->GetStringUTFChars(env, jKey, nullptr);
++    char* s = VMBuiltins_peekMapString(runner, mapId, key);
++    (*env)->ReleaseStringUTFChars(env, jKey, key);
++    if (s == nullptr) return nullptr;
++    jstring r = (*env)->NewStringUTF(env, s);
++    free(s);
++    return r;
++}
++
++// Twinport: one string element of a global array (e.g. global.mGameTitle), or null. Render thread only.
++JNIEXPORT jstring JNICALL JNI_FN(peekGlobalArrayString)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jVar, jint index) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return nullptr;
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    char* s = VMBuiltins_peekGlobalArrayString(runner, var, index);
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    if (s == nullptr) return nullptr;
++    jstring r = (*env)->NewStringUTF(env, s);
++    free(s);
++    return r;
++}
++
++// Twinport: a numeric variable of every live instance of an object (see VMBuiltins_peekAllInstancesReal); at most 256 values. Render thread only.
++JNIEXPORT jdoubleArray JNICALL JNI_FN(peekAllInstancesReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject, jstring jVar) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return nullptr;
++    const char* object = (*env)->GetStringUTFChars(env, jObject, nullptr);
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double buf[256];
++    int32_t n = VMBuiltins_peekAllInstancesReal(runner, object, var, buf, 256);
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    (*env)->ReleaseStringUTFChars(env, jObject, object);
++    jdoubleArray r = (*env)->NewDoubleArray(env, n);
++    if (r != nullptr && n > 0) (*env)->SetDoubleArrayRegion(env, r, 0, n, buf);
++    return r;
++}
++
+ // Twinport: runs a GML script by name with no arguments (the app uses it to run the game's own save script when the app is stopped). True when the script exists. Render thread only, between frames.
+ JNIEXPORT jboolean JNICALL JNI_FN(callScript)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
+     Runner* runner = gRunner;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 87a0a6c..018f9fd 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -25438,6 +25438,61 @@ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, doubl
+     return true;
+ }
+ 
++// Host query (Twinport): one string held in a ds_map (the game's text table global.TEXT_META is one). Returns a malloc'd copy, or nullptr. Render thread only.
++char* VMBuiltins_peekMapString(struct Runner* runner, int32_t mapId, const char* key) {
++    if (runner == nullptr) return nullptr;
++    DsMapEntry** mapPtr = dsMapGet(runner, mapId);
++    if (mapPtr == nullptr) return nullptr;
++    ptrdiff_t idx = shgeti(*mapPtr, (char*) key);
++    if (0 > idx) return nullptr;
++    RValue v = (*mapPtr)[idx].value;
++    if (v.type != RVALUE_STRING || v.string == nullptr) return nullptr;
++    return safeStrdup(v.string);
++}
++
++// Host query (Twinport): one string element of a 1D array held in a global (e.g. global.mGameTitle). Returns a malloc'd copy, or nullptr. Render thread only.
++char* VMBuiltins_peekGlobalArrayString(struct Runner* runner, const char* varName, int32_t index) {
++    if (runner == nullptr || runner->vmContext == nullptr || runner->vmContext->globalScopeInstance == nullptr) return nullptr;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return nullptr;
++    RValue* ref = IntRValueHashMap_findSlot(&((Instance*) ctx->globalScopeInstance)->selfVars, ctx->varNameMap[slot].value);
++    if (ref == nullptr || ref->type != RVALUE_ARRAY || ref->array == nullptr || 0 > index || index >= GMLArray_length1D(ref->array)) return nullptr;
++    RValue v = GMLArray_getOnArrayRef(ref, index);
++    if (v.type != RVALUE_STRING || v.string == nullptr) return nullptr;
++    return safeStrdup(v.string);
++}
++
++// Host query (Twinport): one numeric variable ([varName], or the builtin "x" and "y") of every live instance of an object, in creation order; NaN where an instance lacks it. Returns the count (0 when the object has none) and fills [out] (capacity [cap]). Render thread only.
++int32_t VMBuiltins_peekAllInstancesReal(struct Runner* runner, const char* objectName, const char* varName, double* out, int32_t cap) {
++    if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return 0;
++    int32_t objIndex = -1;
++    repeat(runner->dataWin->objt.count, i) {
++        const char* name = runner->dataWin->objt.objects[i].name;
++        if (name != nullptr && strcmp(name, objectName) == 0) { objIndex = (int32_t) i; break; }
++    }
++    if (objIndex < 0) return 0;
++    VMContext* ctx = runner->vmContext;
++    bool isX = strcmp(varName, "x") == 0, isY = strcmp(varName, "y") == 0;
++    ptrdiff_t slot = (isX || isY) ? -1 : shgeti(ctx->varNameMap, (char*) varName);
++    int32_t n = (int32_t) arrlen(runner->instancesByObject[objIndex]);
++    if (n > cap) n = cap;
++    for (int32_t i = 0; i < n; i++) {
++        Instance* inst = runner->instancesByObject[objIndex][i];
++        double v = 0.0 / 0.0;
++        if (inst != nullptr && !inst->destroyed) {
++            if (isX) v = (double) inst->x;
++            else if (isY) v = (double) inst->y;
++            else if (slot >= 0) {
++                RValue r = Instance_getSelfVar(inst, ctx->varNameMap[slot].value);
++                if (r.type == RVALUE_REAL || r.type == RVALUE_INT32) v = (double) RValue_toReal(r);
++            }
++        }
++        out[i] = v;
++    }
++    return n;
++}
++
+ // Host call (Twinport): set a numeric global scalar that already holds a number (the companion moves the hub cursor, global.selGame). Render thread only, between frames. False when the global is missing or not a number.
+ bool VMBuiltins_pokeGlobalReal(struct Runner* runner, const char* varName, double value) {
+     if (runner == nullptr || runner->vmContext == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 8632e16..69e00ea 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -302,6 +302,9 @@ int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objec
+ 
+ bool VMBuiltins_peekGlobalReal(struct Runner* runner, const char* varName, double* out);
+ bool VMBuiltins_pokeGlobalReal(struct Runner* runner, const char* varName, double value);
++char* VMBuiltins_peekMapString(struct Runner* runner, int32_t mapId, const char* key);
++char* VMBuiltins_peekGlobalArrayString(struct Runner* runner, const char* varName, int32_t index);
++int32_t VMBuiltins_peekAllInstancesReal(struct Runner* runner, const char* objectName, const char* varName, double* out, int32_t cap);
+ // Host call (Twinport): runs the named GML script with no arguments, outside any event. Returns false when there is no such script. Render thread, between frames.
+ bool VMBuiltins_callScript(struct Runner* runner, const char* scriptName);
+ bool VMBuiltins_peekObjectArrayReal(struct Runner* runner, const char* objectName, const char* varName, int32_t index, double* out);
+-- 
+2.50.1 (Apple Git-155)
+

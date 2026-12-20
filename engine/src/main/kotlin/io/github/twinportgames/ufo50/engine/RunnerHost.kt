@@ -29,7 +29,12 @@ data class RunnerSnapshot(
     val objectVars: DoubleArray = DoubleArray(0),
     val objectArrays: DoubleArray = DoubleArray(0),
     val presence: IntArray = IntArray(0),
+    /** The hub's icons (object oIcon), when the hub is up: iconID, x and y of each, three values per icon. */
+    val icons: DoubleArray = DoubleArray(0),
 )
+
+/** The game's own text for one hub game, read from its text table. A null field is something the game did not give. */
+data class GameText(val name: String?, val year: Int?, val description: String?, val history: String?)
 
 /**
  * Owns the EGL context and the single render thread, runs the Butterscotch loop and applies the queued gamepad events.
@@ -47,6 +52,7 @@ class RunnerHost(
     private val objectProbes: List<ObjectVarProbe> = emptyList(),
     private val objectArrayProbes: List<ObjectArrayProbe> = emptyList(),
     private val presenceObjects: List<String> = emptyList(),
+    private val iconObject: String? = null,
     private val listener: Listener,
 ) : GamepadSink {
     interface Listener {
@@ -104,6 +110,47 @@ class RunnerHost(
 
     /** Sets a numeric global of the game on the render thread, between frames (patch 0026). Used to move the hub cursor from the companion; queued, so it is fire and forget. */
     fun setGlobalReal(name: String, value: Double) { if (!closed && runnerStarted) queue.add(Runnable { ButterscotchNative.pokeGlobalReal(name, value) }) }
+
+    /** The hub icons as (iconID, x, y) triples, or empty when the hub is not up. */
+    private fun readIcons(): DoubleArray {
+        if (iconObject == null) return DoubleArray(0)
+        val ids = ButterscotchNative.peekAllInstancesReal(iconObject, "iconID") ?: return DoubleArray(0)
+        if (ids.isEmpty()) return ids
+        val xs = ButterscotchNative.peekAllInstancesReal(iconObject, "x") ?: return DoubleArray(0)
+        val ys = ButterscotchNative.peekAllInstancesReal(iconObject, "y") ?: return DoubleArray(0)
+        if (xs.size != ids.size || ys.size != ids.size) return DoubleArray(0)
+        return DoubleArray(ids.size * 3) { i -> when (i % 3) { 0 -> ids[i / 3]; 1 -> xs[i / 3]; else -> ys[i / 3] } }
+    }
+
+    private val texts = java.util.concurrent.ConcurrentHashMap<Int, GameText>()
+    private val textsRequested = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * The game's name, year, description and history for hub game [iconId] (the game's own `global.mGameTitle`, `global.mGameYear` and
+     * its text table `global.TEXT_META`), or null until loaded (the first call queues the read on the render thread). The table's key
+     * suffix is found by matching the name against `game_name_N`, so it works whether the table counts from 0 or from 1.
+     */
+    fun gameText(iconId: Int): GameText? {
+        texts[iconId]?.let { return it }
+        if (!closed && textsRequested.add(iconId)) queue.add(Runnable { texts[iconId] = readGameText(iconId) })
+        return null
+    }
+
+    private fun readGameText(id: Int): GameText {
+        val name = ButterscotchNative.peekGlobalArrayString("mGameTitle", id)
+        val year = ButterscotchNative.peekGlobalArrayReal("mGameYear", id).takeIf { !it.isNaN() }?.toInt()
+        val map = ButterscotchNative.peekGlobalReal("TEXT_META").takeIf { !it.isNaN() }?.toInt()
+        var desc: String? = null; var hist: String? = null
+        if (map != null && name != null) {
+            for (n in intArrayOf(id, id + 1)) {
+                if (ButterscotchNative.peekMapString(map, "game_name_$n") == name) {
+                    desc = ButterscotchNative.peekMapString(map, "game_description_$n"); hist = ButterscotchNative.peekMapString(map, "game_history_$n"); break
+                }
+            }
+        }
+        Log.i(TAG, "hub text id=$id name=$name year=$year desc=${desc?.take(24)} hist=${hist?.take(24)}")
+        return GameText(name, year, desc, hist)
+    }
 
     fun onSurfaceResized(width: Int, height: Int) { if (!closed) exec.submit { egl.updateSize(width, height) } }
 
@@ -200,6 +247,7 @@ class RunnerHost(
                                 DoubleArray(objectProbes.size) { i -> objectProbes[i].let { ButterscotchNative.peekObjectReal(it.objectName, it.variableName) } },
                                 DoubleArray(objectArrayProbes.size) { i -> objectArrayProbes[i].let { ButterscotchNative.peekObjectArrayReal(it.objectName, it.variableName, it.index) } },
                                 IntArray(presenceObjects.size) { ButterscotchNative.countObjectInstances(presenceObjects[it]) },
+                                readIcons(),
                             )
                         }
                         val hz = ButterscotchNative.getTargetFrameHz().toLong()

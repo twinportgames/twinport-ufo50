@@ -43,7 +43,7 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0016  working_directory is the save folder (a GameMaker game may build its save paths from it, so its saves land in the app's save
         folder, which the launcher exports and imports, and not beside the game files on the SD card)
 
-Patches 0017 to 0026 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
+Patches 0017 to 0027 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
 
   0017  json_parse accepts a trailing comma in objects and arrays (as GameMaker does)
   0018  appkit: the headless window is transparent, off-screen and excluded from cycling (host test runs only)
@@ -56,6 +56,7 @@ Patches 0017 to 0026 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
   0024  runner: legacy tile to layer element lookup starts at the previous match (was quadratic; Barbuta ran at half speed)
   0025  android: sprite pixels without a runner (openSpriteSource and friends), including UFO 50's external .yytex texture pages; the launcher and companion draw game art read from the user's own files
   0026  android: set a numeric global (pokeGlobalReal), used to move the hub cursor from the companion shelf
+  0027  android: host queries for a ds_map string, a global array string and a variable of every instance of an object (the game's text table, titles and the hub's icons, for the companion)
 
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
 Void Stranger app's host queries and script_execute fix, carried unchanged; 0010 is the ZR1 patch; 0011 to 0016 are new here.
