@@ -1,0 +1,27 @@
+From a3faf7ac3fd8041408270314d51c8c57de6c26c5 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 10:23:14 +0100
+Subject: [PATCH] android: publish the surface size before the init scripts run
+
+---
+ src/android/main.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index b128276..9e166cb 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -584,6 +584,13 @@ JNIEXPORT jboolean JNICALL JNI_FN(startRunner)(JNIEnv* env, MAYBE_UNUSED jclass
+         return JNI_FALSE;
+     }
+     gHostFramebuffer = (GLuint) jHostFramebuffer;
++    // Twinport: the surface is current here and its initial viewport is its size. Publish it now so init scripts (display_get_width/height,
++    // window_get_width/height) see the real screen before the first frame; UFO 50 picks its integer scale from them at startup.
++    {
++        GLint vp[4] = {0, 0, 0, 0};
++        glGetIntegerv(GL_VIEWPORT, vp);
++        if (vp[2] > 0 && vp[3] > 0) { gWindowW = vp[2]; gWindowH = vp[3]; }
++    }
+     const char* dataWinPath = (*env)->GetStringUTFChars(env, jDataWinPath, nullptr);
+     const char* savesPath   = (*env)->GetStringUTFChars(env, jSavesPath,   nullptr);
+     char** gameArgs = nullptr;

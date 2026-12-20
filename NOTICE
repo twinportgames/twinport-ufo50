@@ -46,7 +46,9 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0021  display_get_width/height report the window (screen) size when the platform has one (UFO 50 derives its integer scale from it)
   0022  Overlay file system: reads under the save folder fall back to the bundle (working_directory is the save folder)
 
-Patches 0017 to 0022 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
+  0023  android: publish the surface size before the init scripts run (so display_get_width/height are right at startup)
+
+Patches 0017 to 0023 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
 
   0017  json_parse accepts a trailing comma in objects and arrays (as GameMaker does)
   0018  appkit: the headless window is transparent, off-screen and excluded from cycling (host test runs only)
