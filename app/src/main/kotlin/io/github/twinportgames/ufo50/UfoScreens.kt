@@ -180,10 +180,22 @@ object UfoScreens {
         if (m.fps != null) { panel(p, a, 8, 8, 240, 32); textCenter(p, a.normal, 124, 16, "GAME CONTROLS"); infoSegment(p, a, 248, 12, 64, "${m.fps} FPS", YELLOW) }
         else { panel(p, a, 56, 8, 264, 32); textCenter(p, a.normal, 160, 16, "GAME CONTROLS") }
         panel(p, a, 8, 40, 312, 218)
-        var x = 24
-        for (i in 0..3) { p.bitmap(a.joy[i], x, 56); x += 20 }
-        text(p, a.normal, 24, 76, "THE GAME'S PAUSE MENU LISTS ITS", null)
-        text(p, a.normal, 24, 88, "OWN BUTTONS FOR THIS GAME", null)
+        val lines = m.text?.controls.orEmpty()
+        if (lines.isEmpty()) return // the game's text not read yet: the panel stays empty
+        var y = 50
+        for (line in lines) {
+            if (line.isNotEmpty()) controlLine(p, a, 20, y, line)
+            y += 14
+        }
+    }
+
+    /** One CONTROLS line: the game writes a button as "[n:" in front of its label; n picks the pad icon. */
+    private fun controlLine(p: Pen, a: UfoArt, x0: Int, y: Int, line: String) {
+        var x = x0
+        for (tok in ControlText.split(line)) {
+            if (tok.icon != null) { a.joy.getOrNull(tok.icon)?.let { p.bitmap(it, x, y - 2) }; x += 18 }
+            else { text(p, a.normal, x, y, tok.text.uppercase(), null); x += 8 * tok.text.length }
+        }
     }
 
     private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {

@@ -214,3 +214,15 @@ class HubProbeTest {
 
     @Test fun shortArraysDoNotCrash() = assertFalse(HubProbe.parse(DoubleArray(0), IntArray(0)).up)
 }
+
+class ControlTextTest {
+    @org.junit.Test fun iconThenLabel() {
+        assertEquals(listOf(ControlText.Token("", 2), ControlText.Token(" JUMP", null)), ControlText.split("[2: JUMP"))
+    }
+    @org.junit.Test fun holdPrefix() {
+        assertEquals(listOf(ControlText.Token("HOLD ", null), ControlText.Token("", 1), ControlText.Token(" SACRIFICE", null)), ControlText.split("HOLD [1: SACRIFICE"))
+    }
+    @org.junit.Test fun plain() {
+        assertEquals(listOf(ControlText.Token("UNITS CAN SWAP.", null)), ControlText.split("UNITS CAN SWAP."))
+    }
+}

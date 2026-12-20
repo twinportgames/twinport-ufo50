@@ -34,7 +34,9 @@ data class RunnerSnapshot(
 )
 
 /** The game's own text for one hub game, read from its text table. A null field is something the game did not give. */
-data class GameText(val name: String?, val year: Int?, val description: String?, val history: String?)
+data class GameText(val name: String?, val year: Int?, val description: String?, val history: String?,
+                    /** The game's own CONTROLS lines (`info_controls_N_1..12`), blank where the table has a gap; empty until found. */
+                    val controls: List<String> = emptyList())
 
 /**
  * Owns the EGL context and the single render thread, runs the Butterscotch loop and applies the queued gamepad events.
@@ -140,16 +142,19 @@ class RunnerHost(
         val name = ButterscotchNative.peekGlobalArrayString("mGameTitle", id)
         val year = ButterscotchNative.peekGlobalArrayReal("mGameYear", id).takeIf { !it.isNaN() }?.toInt()
         val map = ButterscotchNative.peekGlobalReal("TEXT_META").takeIf { !it.isNaN() }?.toInt()
-        var desc: String? = null; var hist: String? = null
+        var desc: String? = null; var hist: String? = null; var ctl: List<String> = emptyList()
         if (map != null && name != null) {
             for (n in intArrayOf(id, id + 1)) {
                 if (ButterscotchNative.peekMapString(map, "game_name_$n") == name) {
-                    desc = ButterscotchNative.peekMapString(map, "game_description_$n"); hist = ButterscotchNative.peekMapString(map, "game_history_$n"); break
+                    desc = ButterscotchNative.peekMapString(map, "game_description_$n"); hist = ButterscotchNative.peekMapString(map, "game_history_$n")
+                    val lines = (1..12).map { ButterscotchNative.peekMapString(map, "info_controls_${n}_$it") ?: "" }
+                    ctl = lines.dropLastWhile { it.isEmpty() }
+                    break
                 }
             }
         }
-        Log.i(TAG, "hub text id=$id name=$name year=$year desc=${desc?.take(24)} hist=${hist?.take(24)}")
-        return GameText(name, year, desc, hist)
+        Log.i(TAG, "hub text id=$id name=$name year=$year desc=${desc?.take(24)} hist=${hist?.take(24)} controls=${ctl.firstOrNull()}")
+        return GameText(name, year, desc, hist, ctl)
     }
 
     fun onSurfaceResized(width: Int, height: Int) { if (!closed) exec.submit { egl.updateSize(width, height) } }

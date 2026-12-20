@@ -270,3 +270,18 @@ object HubProbe {
         return State(up, cursor, o?.second, base)
     }
 }
+
+/** Splits a CONTROLS line of the game's text ("HOLD [1: SACRIFICE") into text runs and pad-icon tokens ("[n:"). */
+object ControlText {
+    data class Token(val text: String, val icon: Int?)
+    private val ICON = Regex("\\[(\\d+):")
+    fun split(line: String): List<Token> {
+        val out = ArrayList<Token>(); var at = 0
+        for (m in ICON.findAll(line)) {
+            if (m.range.first > at) out.add(Token(line.substring(at, m.range.first), null))
+            out.add(Token("", m.groupValues[1].toInt())); at = m.range.last + 1
+        }
+        if (at < line.length) out.add(Token(line.substring(at), null))
+        return out
+    }
+}
