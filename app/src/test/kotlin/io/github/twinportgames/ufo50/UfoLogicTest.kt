@@ -223,10 +223,15 @@ class HubProbeTest {
 
 class ControlTextTest {
     @org.junit.Test fun iconThenLabel() {
-        assertEquals(listOf(ControlText.Token("", 2), ControlText.Token(" JUMP", null)), ControlText.split("[2: JUMP"))
+        assertEquals(listOf(ControlText.Token("", 5), ControlText.Token(" JUMP", null)), ControlText.split("[2: JUMP"))
     }
     @org.junit.Test fun holdPrefix() {
-        assertEquals(listOf(ControlText.Token("HOLD ", null), ControlText.Token("", 1), ControlText.Token(" SACRIFICE", null)), ControlText.split("HOLD [1: SACRIFICE"))
+        assertEquals(listOf(ControlText.Token("HOLD ", null), ControlText.Token("", 4), ControlText.Token(" SACRIFICE", null)), ControlText.split("HOLD [1: SACRIFICE"))
+    }
+    @org.junit.Test fun dpadAndStartAreIconsToo() {
+        assertEquals(listOf(ControlText.Token("", 1), ControlText.Token(" BUY MODULES", null)), ControlText.split("[D: BUY MODULES"))
+        assertEquals(listOf(0, 2, 3, 13, 13), listOf("[U:", "[L:", "[R:", "[S:", "[E:").map { ControlText.split(it).single().icon })
+        assertEquals(listOf(ControlText.Token("[X: ?", null)), ControlText.split("[X: ?")) // unknown: left as text
     }
     @org.junit.Test fun plain() {
         assertEquals(listOf(ControlText.Token("UNITS CAN SWAP.", null)), ControlText.split("UNITS CAN SWAP."))

@@ -295,13 +295,16 @@ object HubProbe {
 
 /** Splits a CONTROLS line of the game's text ("HOLD [1: SACRIFICE") into text runs and pad-icon tokens ("[n:"). */
 object ControlText {
+    /** [icon] is a frame of the game's sJoyIconsGeneric: 0-3 the D-pad up, down, left, right, 4-7 buttons 1-4, 13 start. */
     data class Token(val text: String, val icon: Int?)
-    private val ICON = Regex("\\[(\\d+):")
+    private val ICON = Regex("\\[([UDLR1234SE]):")
+    /** The game's own reading of a token (scrDrawTextInput): a D-pad direction, a numbered button, or start (S and E). Default bindings. */
+    private fun frame(c: Char) = when (c) { 'U' -> 0; 'D' -> 1; 'L' -> 2; 'R' -> 3; 'S', 'E' -> 13; else -> 4 + (c - '1') }
     fun split(line: String): List<Token> {
         val out = ArrayList<Token>(); var at = 0
         for (m in ICON.findAll(line)) {
             if (m.range.first > at) out.add(Token(line.substring(at, m.range.first), null))
-            out.add(Token("", m.groupValues[1].toInt())); at = m.range.last + 1
+            out.add(Token("", frame(m.groupValues[1][0]))); at = m.range.last + 1
         }
         if (at < line.length) out.add(Token(line.substring(at), null))
         return out
