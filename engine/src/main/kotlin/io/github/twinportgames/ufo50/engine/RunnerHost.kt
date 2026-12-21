@@ -136,7 +136,7 @@ class RunnerHost(
      */
     fun gameText(iconId: Int): GameText? {
         texts[iconId]?.let { return it }
-        if (!closed && textsRequested.add(iconId)) queue.add(Runnable { texts[iconId] = readGameText(iconId) })
+        if (!closed && textsRequested.add(iconId)) queue.add(Runnable { val t = readGameText(iconId); if (t.name != null) texts[iconId] = t else textsRequested.remove(iconId) }) // not ready yet: asked again later
         return null
     }
 
