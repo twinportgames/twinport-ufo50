@@ -263,4 +263,11 @@ class MonoIconTest {
         assertEquals(0, mono[0]); assertEquals(7, mono[1]); assertEquals(14, mono[2])
         assertTrue(played[0]); assertFalse(played[1]); assertTrue(played[3])
     }
+    @org.junit.Test fun unreadablePlayedFlagNeverCostsTheOrderOrLabels() {
+        val a = DoubleArray(250)
+        for (k in 0 until 50) { a[k * 5] = k.toDouble(); a[k * 5 + 1] = (k % 10) * 36.0; a[k * 5 + 2] = (k / 10) * 48.0; a[k * 5 + 3] = k + 1.0; a[k * 5 + 4] = Double.NaN }
+        assertEquals((0 until 50).toList(), HubProbe.orderFromIcons(a)!!.second.ids)
+        val (mono, played) = HubProbe.labelsFromIcons(a)!!
+        assertEquals(5, mono[5]); assertFalse(played.any { it })
+    }
 }

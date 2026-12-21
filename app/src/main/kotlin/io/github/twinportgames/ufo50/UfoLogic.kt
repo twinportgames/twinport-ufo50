@@ -254,7 +254,7 @@ object HubProbe {
 
     /** The grid's order from the icons' (iconID, x, y) triples, or null unless there are exactly 50 distinct ids forming one run of 50. */
     fun orderFromIcons(icons: DoubleArray): Pair<Int, HubOrder>? {
-        if (icons.size != HubOrder.GAMES * 5 || icons.any { it.isNaN() || it.isInfinite() }) return null
+        if (icons.size != HubOrder.GAMES * 5 || icons.indices.any { it % 5 < 3 && !icons[it].isFinite() }) return null
         val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 5].toInt(), icons[it * 5 + 1], icons[it * 5 + 2]) }
         val base = items.minOf { it.first }
         if (items.map { it.first }.toSet() != (base until base + HubOrder.GAMES).toSet()) return null

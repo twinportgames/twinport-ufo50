@@ -1,0 +1,26 @@
+From 82c20c20ae1e6c4b64e5af2c5c25186fd929283e Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 19:07:09 +0100
+Subject: [PATCH 29/29] Host query: peekAllInstancesReal reads bool and int64
+ variables too (oIcon.dustedOff), for the shelf's played look (Twinport)
+
+---
+ src/vm_builtins.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 47feb84..3644c36 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -25499,7 +25499,7 @@ int32_t VMBuiltins_peekAllInstancesReal(struct Runner* runner, const char* objec
+             else if (isY) v = (double) inst->y;
+             else if (slot >= 0) {
+                 RValue r = Instance_getSelfVar(inst, ctx->varNameMap[slot].value);
+-                if (r.type == RVALUE_REAL || r.type == RVALUE_INT32) v = (double) RValue_toReal(r);
++                if (r.type == RVALUE_REAL || r.type == RVALUE_INT32 || r.type == RVALUE_BOOL || r.type == RVALUE_INT64) v = (double) RValue_toReal(r); // bools too (oIcon.dustedOff is a bool)
+             }
+         }
+         out[i] = v;
+-- 
+2.50.1 (Apple Git-155)
+
