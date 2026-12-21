@@ -249,8 +249,8 @@ object HubProbe {
         fun toGameValue(gameId: Int) = gameId + base
     }
 
-    /** Rows of the grid are 8 px apart at the least; icons are sorted by row, then by column. */
-    private const val ROW = 8
+    /** Icons whose y differs by less than this belong to one row (the selected icon is lifted, others may bob); the grid's rows are further apart. */
+    private const val ROW_GAP = 20.0
 
     /** The grid's order from the icons' (iconID, x, y) triples, or null unless there are exactly 50 distinct ids forming one run of 50. */
     fun orderFromIcons(icons: DoubleArray): Pair<Int, HubOrder>? {
@@ -258,7 +258,13 @@ object HubProbe {
         val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 3].toInt(), icons[it * 3 + 1], icons[it * 3 + 2]) }
         val base = items.minOf { it.first }
         if (items.map { it.first }.toSet() != (base until base + HubOrder.GAMES).toSet()) return null
-        val sorted = items.sortedWith(compareBy({ Math.floorDiv(it.third.toInt(), ROW) }, { it.second }))
+        // Rows by gaps in y (robust to a few pixels of animation), then left to right inside each row.
+        val byY = items.sortedBy { it.third }
+        val rows = ArrayList<MutableList<Triple<Int, Double, Double>>>()
+        for (it in byY) {
+            if (rows.isEmpty() || it.third - rows.last().last().third > ROW_GAP) rows.add(mutableListOf(it)) else rows.last().add(it)
+        }
+        val sorted = rows.flatMap { r -> r.sortedBy { it.second } }
         return base to HubOrder(sorted.map { it.first - base })
     }
 
@@ -283,5 +289,17 @@ object ControlText {
         }
         if (at < line.length) out.add(Token(line.substring(at), null))
         return out
+    }
+}
+
+/** Accepts a new shelf order only after it has been read [needed] times in a row, so a hub caught mid-animation never rebuilds the shelf. */
+class OrderDebounce(private val needed: Int = 3) {
+    private var candidate: List<Int>? = null
+    private var seen = 0
+    /** Feed each reading; returns the order to adopt when the reading has been stable, else null. */
+    fun offer(ids: List<Int>?): List<Int>? {
+        if (ids == null) { candidate = null; seen = 0; return null }
+        if (ids == candidate) seen++ else { candidate = ids; seen = 1 }
+        return if (seen == needed) ids else null
     }
 }

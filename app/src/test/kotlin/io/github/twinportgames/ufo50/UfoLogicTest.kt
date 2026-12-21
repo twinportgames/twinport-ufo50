@@ -236,3 +236,21 @@ class FontCacheKeyTest {
         for (ch in "MNRSXGDC") assertTrue(UfoFont.cacheKey(ch.code - 32, null) != UfoFont.cacheKey(ch.code - 32 xor 1, null))
     }
 }
+
+class OrderDebounceTest {
+    @org.junit.Test fun adoptsOnlyAfterThreeSameReadings() {
+        val d = OrderDebounce(3); val a = listOf(1, 2); val b = listOf(2, 1)
+        assertEquals(null, d.offer(a)); assertEquals(null, d.offer(b)); assertEquals(null, d.offer(a)); assertEquals(null, d.offer(a))
+        assertEquals(a, d.offer(a))
+    }
+    @org.junit.Test fun unreadableResetsTheCount() {
+        val d = OrderDebounce(2); val a = listOf(1)
+        d.offer(a); d.offer(null); assertEquals(null, d.offer(a)); assertEquals(a, d.offer(a))
+    }
+    @org.junit.Test fun liftedIconStaysInItsRow() {
+        // 10 columns x 5 rows, ids row-major, but the selected icon (id 3) is lifted 6 px and one icon bobs 4 px: order unchanged.
+        val icons = DoubleArray(150)
+        for (i in 0 until 50) { icons[i * 3] = i + 1.0; icons[i * 3 + 1] = (i % 10) * 36.0; icons[i * 3 + 2] = (i / 10) * 48.0 + (if (i == 3) -6.0 else if (i == 27) 4.0 else 0.0) }
+        assertEquals((0 until 50).toList(), HubProbe.orderFromIcons(icons)!!.second.ids)
+    }
+}

@@ -34,6 +34,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private var hub = HubProbe.State(false, null, null, 0)
     private var fps = 0
     private var shownGame = 0
+    private val orderDebounce = OrderDebounce(3)
 
     private val v = CompanionView(context)
     val view: View get() = v
@@ -44,7 +45,9 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     fun onSnapshot(s: RunnerSnapshot) {
         fps = s.fps
         hub = HubProbe.parse(s.globals, s.presence, s.icons)
-        hub.order?.let { if (it.ids != shelf.order.ids) shelf.setOrder(it) }
+        orderDebounce.offer(hub.order?.ids)?.let { ids ->
+            if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids)) }
+        }
         val c = hub.cursor
         if (hub.up && c != null) { shelf.followCursor(c); shownGame = c }
         v.invalidate(); v.kick()
