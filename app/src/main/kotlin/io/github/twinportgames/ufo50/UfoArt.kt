@@ -36,12 +36,16 @@ object FrameDecoder {
 class UfoFont(private val cells: List<Frame?>, val cellH: Int) {
     private val cache = HashMap<Long, Bitmap>()
     val advance = 8
+    companion object {
+        /** One key per (glyph index, colour or none). The "no colour" flag is bit 32, so the index starts at bit 33 (a shared bit made glyphs 2k and 2k+1 collide: M drew as L, S as R). */
+        fun cacheKey(index: Int, color: Int?): Long = index.toLong() shl 33 or (color?.toLong()?.and(0xFFFFFFFFL) ?: 0x1_0000_0000L)
+    }
     fun width(text: String) = text.length * advance
     fun glyph(c: Char, color: Int?): Bitmap? {
         val i = c.code - 32
         if (i <= 0 || i >= 95) return null
         val f = cells.getOrNull(i) ?: return null
-        return cache.getOrPut(i.toLong() shl 32 or (color?.toLong()?.and(0xFFFFFFFFL) ?: 0x1_0000_0000L)) { (if (color != null) f.recolored(color) else f).bitmap() }
+        return cache.getOrPut(cacheKey(i, color)) { (if (color != null) f.recolored(color) else f).bitmap() }
     }
 }
 

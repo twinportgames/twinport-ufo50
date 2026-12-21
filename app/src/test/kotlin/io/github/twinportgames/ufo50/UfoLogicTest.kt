@@ -226,3 +226,13 @@ class ControlTextTest {
         assertEquals(listOf(ControlText.Token("UNITS CAN SWAP.", null)), ControlText.split("UNITS CAN SWAP."))
     }
 }
+
+class FontCacheKeyTest {
+    @org.junit.Test fun everyGlyphAndColourHasItsOwnKey() {
+        val keys = HashSet<Long>()
+        for (i in 1 until 95) for (c in listOf<Int?>(null, 0, 0xFFFFE850.toInt(), 0xFF000000.toInt())) assertTrue("dup $i $c", keys.add(UfoFont.cacheKey(i, c)))
+    }
+    @org.junit.Test fun neighbouringLettersDiffer() {
+        for (ch in "MNRSXGDC") assertTrue(UfoFont.cacheKey(ch.code - 32, null) != UfoFont.cacheKey(ch.code - 32 xor 1, null))
+    }
+}
