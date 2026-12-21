@@ -168,9 +168,9 @@ class CartridgeSpinTest {
 
 class HubProbeTest {
     /** 50 icons ten to a row, ids placed by [idAt] (slot to id), ids offset by [base]. */
-    private fun grid(base: Int = 0, idAt: (Int) -> Int = { it }): DoubleArray = DoubleArray(150).also { a ->
+    private fun grid(base: Int = 0, idAt: (Int) -> Int = { it }): DoubleArray = DoubleArray(200).also { a ->
         // Created in a different order than the slots, like the game's instances.
-        for (k in 0 until 50) { val slot = (k * 7) % 50; a[k * 3] = (idAt(slot) + base).toDouble(); a[k * 3 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 3 + 2] = 8.0 + 38.0 * (slot / 10) }
+        for (k in 0 until 50) { val slot = (k * 7) % 50; a[k * 4 + 3] = ((idAt(slot) * 7) % 50).toDouble(); a[k * 4] = (idAt(slot) + base).toDouble(); a[k * 4 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 4 + 2] = 8.0 + 38.0 * (slot / 10) }
     }
 
     @Test fun readsTheHubStateInNumberOrder() {
@@ -195,10 +195,10 @@ class HubProbeTest {
     }
 
     @Test fun incompleteIconsMeanNoOrder() {
-        val g = grid().copyOf(147)
+        val g = grid().copyOf(197)
         val s = HubProbe.parse(doubleArrayOf(3.0), intArrayOf(1), g)
         assertNull(s.order); assertFalse(s.orderKnown); assertEquals(3, s.cursor)
-        val dup = grid(); dup[3] = dup[0]
+        val dup = grid(); dup[4] = dup[0]
         assertNull(HubProbe.orderFromIcons(dup))
     }
 
@@ -249,8 +249,17 @@ class OrderDebounceTest {
     }
     @org.junit.Test fun liftedIconStaysInItsRow() {
         // 10 columns x 5 rows, ids row-major, but the selected icon (id 3) is lifted 6 px and one icon bobs 4 px: order unchanged.
-        val icons = DoubleArray(150)
-        for (i in 0 until 50) { icons[i * 3] = i + 1.0; icons[i * 3 + 1] = (i % 10) * 36.0; icons[i * 3 + 2] = (i / 10) * 48.0 + (if (i == 3) -6.0 else if (i == 27) 4.0 else 0.0) }
+        val icons = DoubleArray(200)
+        for (i in 0 until 50) { icons[i * 4] = i + 1.0; icons[i * 4 + 3] = i.toDouble(); icons[i * 4 + 1] = (i % 10) * 36.0; icons[i * 4 + 2] = (i / 10) * 48.0 + (if (i == 3) -6.0 else if (i == 27) 4.0 else 0.0) }
         assertEquals((0 until 50).toList(), HubProbe.orderFromIcons(icons)!!.second.ids)
+    }
+}
+
+class MonoIconTest {
+    @org.junit.Test fun cartridgeLabelFollowsTheHubsOwnIndexNotTheGameId() {
+        val a = DoubleArray(200)
+        for (k in 0 until 50) { a[k * 4] = k.toDouble(); a[k * 4 + 1] = (k % 10) * 36.0; a[k * 4 + 2] = (k / 10) * 48.0; a[k * 4 + 3] = ((k * 7) % 50).toDouble() }
+        val mono = HubProbe.monoFromIcons(a)!!
+        assertEquals(0, mono[0]); assertEquals(7, mono[1]); assertEquals(14, mono[2])
     }
 }

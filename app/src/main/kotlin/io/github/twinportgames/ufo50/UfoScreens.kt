@@ -17,6 +17,7 @@ class CompanionModel(
     val hubUp: Boolean = false,         // the 50-cartridge hub is on the top screen
     val shelf: ShelfModel? = null,
     val selectedGame: Int = 0,          // 0-based game id shown on the INFO tab
+    val mono: IntArray? = null,         // game id to the label index the hub itself draws (myMonoIcon)
     val text: GameText? = null,         // the game's own text for it, once read
 )
 
@@ -152,6 +153,8 @@ object UfoScreens {
         tabs(p, a, m.tab)
     }
 
+    private fun art(m: CompanionModel, id: Int) = m.mono?.getOrNull(id) ?: id
+
     private fun number(n: Int) = "%02d".format(n + 1)
 
     private fun title(m: CompanionModel, id: Int) = number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
@@ -161,7 +164,7 @@ object UfoScreens {
         val t = m.text
         header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
-        p.bitmap(a.cartridge(m.selectedGame, lit = false, webbed = true), 14, 34)
+        p.bitmap(a.cartridge(art(m, m.selectedGame), lit = false, webbed = true), 14, 34)
         var y = 36
         fun heading(icon: Int, label: String, x: Int, yy: Int) { p.bitmap(a.infoIcons[icon], x, yy); text(p, a.normal, x + 22, yy + 1, label, YELLOW) }
         val desc = t?.description; val hist = t?.history
@@ -210,7 +213,7 @@ object UfoScreens {
             if (x < -ShelfModel.CART_W || x > w) continue
             val id = s.order.idAt(slot)
             val lift = if (id == s.selectedId) 12 else 0
-            p.bitmap(a.cartridge(id, lit = false, webbed = true), x, plankY - 34 - lift)
+            p.bitmap(a.cartridge(art(m, id), lit = false, webbed = true), x, plankY - 34 - lift)
         }
         p.bitmap(a.arrow, 2, plankY - 28)
         p.bitmap(flipped(a.arrow), 302, plankY - 28)

@@ -244,7 +244,7 @@ object HubProbe {
      * [cursor] and the ids in [order] are game ids 0..49; [base] is what the game adds to them (the smallest iconID it uses, 0 or 1), so
      * a write to the game is `gameId + base`. [order] is null until all 50 icons have been read.
      */
-    class State(val up: Boolean, val cursor: Int?, val order: HubOrder?, val base: Int) {
+    class State(val up: Boolean, val cursor: Int?, val order: HubOrder?, val base: Int, val mono: IntArray? = null) {
         val orderKnown get() = up && order != null
         fun toGameValue(gameId: Int) = gameId + base
     }
@@ -254,8 +254,8 @@ object HubProbe {
 
     /** The grid's order from the icons' (iconID, x, y) triples, or null unless there are exactly 50 distinct ids forming one run of 50. */
     fun orderFromIcons(icons: DoubleArray): Pair<Int, HubOrder>? {
-        if (icons.size != HubOrder.GAMES * 3 || icons.any { it.isNaN() || it.isInfinite() }) return null
-        val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 3].toInt(), icons[it * 3 + 1], icons[it * 3 + 2]) }
+        if (icons.size != HubOrder.GAMES * 4 || icons.any { it.isNaN() || it.isInfinite() }) return null
+        val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 4].toInt(), icons[it * 4 + 1], icons[it * 4 + 2]) }
         val base = items.minOf { it.first }
         if (items.map { it.first }.toSet() != (base until base + HubOrder.GAMES).toSet()) return null
         // Rows by gaps in y (robust to a few pixels of animation), then left to right inside each row.
@@ -268,12 +268,20 @@ object HubProbe {
         return base to HubOrder(sorted.map { it.first - base })
     }
 
+    /** The label frame pair each game's cartridge uses (the hub's myMonoIcon), indexed by game id, or null when not readable. */
+    fun monoFromIcons(icons: DoubleArray): IntArray? {
+        val o = orderFromIcons(icons) ?: return null
+        val out = IntArray(HubOrder.GAMES) { -1 }
+        for (k in 0 until HubOrder.GAMES) { val id = icons[k * 4].toInt() - o.first; val m = icons[k * 4 + 3].toInt(); if (id in out.indices && m in 0 until HubOrder.GAMES) out[id] = m }
+        return if (out.any { it < 0 }) null else out
+    }
+
     fun parse(globals: DoubleArray, presence: IntArray, icons: DoubleArray = DoubleArray(0)): State {
         val up = presence.firstOrNull()?.let { it > 0 } ?: false
         val o = orderFromIcons(icons)
         val base = o?.first ?: 0
         val cursor = globals.getOrNull(0)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.minus(base)?.takeIf { it in 0 until HubOrder.GAMES }
-        return State(up, cursor, o?.second, base)
+        return State(up, cursor, o?.second, base, if (o != null) monoFromIcons(icons) else null)
     }
 }
 

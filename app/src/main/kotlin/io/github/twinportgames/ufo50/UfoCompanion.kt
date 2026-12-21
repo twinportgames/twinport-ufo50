@@ -35,6 +35,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private var fps = 0
     private var shownGame = 0
     private val orderDebounce = OrderDebounce(3)
+    private var mono: IntArray? = null   // the hub's own label index per game, kept once read
 
     private val v = CompanionView(context)
     val view: View get() = v
@@ -45,6 +46,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     fun onSnapshot(s: RunnerSnapshot) {
         fps = s.fps
         hub = HubProbe.parse(s.globals, s.presence, s.icons)
+        hub.mono?.let { mono = it }
         orderDebounce.offer(hub.order?.ids)?.let { ids ->
             if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids)) }
         }
@@ -71,7 +73,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, host.gameText(shownGame + hub.base)))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, host.gameText(shownGame + hub.base)))
         }
 
         override fun onHit(id: Int) {
