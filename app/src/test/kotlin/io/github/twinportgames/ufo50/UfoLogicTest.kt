@@ -194,6 +194,12 @@ class HubProbeTest {
         assertEquals((0..49).toList(), s.order!!.ids)
     }
 
+    @Test fun hubIsDownWhileItsIconsAreGone() {
+        // The title and profile screens keep oLibrary alive with no icons: not the hub, so the companion shows nothing of it.
+        assertFalse(HubProbe.parse(doubleArrayOf(2.0), intArrayOf(1)).up)
+        assertTrue(HubProbe.parse(doubleArrayOf(2.0), intArrayOf(1), grid()).up)
+    }
+
     @Test fun incompleteIconsMeanNoOrder() {
         val g = grid().copyOf(247)
         val s = HubProbe.parse(doubleArrayOf(3.0), intArrayOf(1), g)

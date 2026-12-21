@@ -144,13 +144,14 @@ class RunnerHost(
         val name = ButterscotchNative.peekGlobalArrayString("mGameTitle", id)
         val year = ButterscotchNative.peekGlobalArrayReal("mGameYear", id).takeIf { !it.isNaN() }?.toInt()
         var desc: String? = null; var hist: String? = null; var ctl: List<String> = emptyList()
-        // global.TEXT_META is a struct whose fields are game_name_N, game_description_N, game_history_N, info_controls_N_n. The numbering N is not
-        // the hub's id, so it is found by matching the name; N runs 1..51 in the pinned build.
+        // global.TEXT_META is a struct with game_name_N, game_description_N and game_history_N; the controls lines info_controls_N_n are in
+        // global.TEXT_LIBRARY (the game's scrStringManual sends game_ and hint_ keys to TEXT_META, the rest to TEXT_LIBRARY). N is the game's
+        // mGameID, not the hub's id, so it is found by matching the name; N runs 1..51 in the pinned build.
         if (name != null) {
             for (n in 1..60) {
                 if (ButterscotchNative.peekGlobalStructString("TEXT_META", "game_name_$n") == name) {
                     desc = ButterscotchNative.peekGlobalStructString("TEXT_META", "game_description_$n"); hist = ButterscotchNative.peekGlobalStructString("TEXT_META", "game_history_$n")
-                    val lines = (1..12).map { ButterscotchNative.peekGlobalStructString("TEXT_META", "info_controls_${n}_$it") ?: "" }
+                    val lines = (1..12).map { ButterscotchNative.peekGlobalStructString("TEXT_LIBRARY", "info_controls_${n}_$it") ?: "" }
                     ctl = lines.dropLastWhile { it.isEmpty() }
                     Log.i(TAG, "hub text key N=$n for id=$id")
                     break

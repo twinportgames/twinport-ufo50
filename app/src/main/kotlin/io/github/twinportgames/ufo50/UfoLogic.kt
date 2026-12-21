@@ -283,8 +283,9 @@ object HubProbe {
     }
 
     fun parse(globals: DoubleArray, presence: IntArray, icons: DoubleArray = DoubleArray(0)): State {
-        val up = presence.firstOrNull()?.let { it > 0 } ?: false
         val o = orderFromIcons(icons)
+        // The game's title and profile screens run inside oLibrary too, with the icons gone: the hub is up only with its 50 icons readable.
+        val up = (presence.firstOrNull()?.let { it > 0 } ?: false) && o != null
         val base = o?.first ?: 0
         val cursor = globals.getOrNull(0)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.minus(base)?.takeIf { it in 0 until HubOrder.GAMES }
         val l = if (o != null) labelsFromIcons(icons) else null
