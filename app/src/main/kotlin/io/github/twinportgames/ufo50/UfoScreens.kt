@@ -17,7 +17,8 @@ class CompanionModel(
     val hubUp: Boolean = false,         // the 50-cartridge hub is on the top screen
     val shelf: ShelfModel? = null,
     val selectedGame: Int = 0,          // 0-based game id shown on the INFO tab
-    val mono: IntArray? = null,         // game id to the label index the hub itself draws (myMonoIcon)
+    val mono: IntArray? = null,         // game id to the label the hub itself draws (myMonoIcon - 1)
+    val played: BooleanArray? = null,   // game id to the hub's played flag (dustedOff): lit label and no cobweb
     val text: GameText? = null,         // the game's own text for it, once read
 )
 
@@ -153,18 +154,19 @@ object UfoScreens {
         tabs(p, a, m.tab)
     }
 
+    private fun played(m: CompanionModel, id: Int) = m.played?.getOrNull(id) ?: false
     private fun art(m: CompanionModel, id: Int) = m.mono?.getOrNull(id) ?: id
 
     private fun number(n: Int) = "%02d".format(n + 1)
 
-    private fun title(m: CompanionModel, id: Int) = number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
+    private fun title(m: CompanionModel, id: Int) = if (!m.hubUp) "" else number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
 
     private fun info(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
-        val t = m.text
+        val t = if (m.hubUp) m.text else null
         header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
-        p.bitmap(a.cartridge(art(m, m.selectedGame), lit = false, webbed = true), 14, 34)
+        if (m.hubUp) p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), webbed = !played(m, m.selectedGame)), 14, 34)
         var y = 36
         fun heading(icon: Int, label: String, x: Int, yy: Int) { p.bitmap(a.infoIcons[icon], x, yy); text(p, a.normal, x + 22, yy + 1, label, YELLOW) }
         val desc = t?.description; val hist = t?.history
@@ -183,7 +185,7 @@ object UfoScreens {
         if (m.fps != null) { panel(p, a, 8, 8, 240, 32); textCenter(p, a.normal, 124, 16, "GAME CONTROLS"); infoSegment(p, a, 248, 12, 64, "${m.fps} FPS", YELLOW) }
         else { panel(p, a, 56, 8, 264, 32); textCenter(p, a.normal, 160, 16, "GAME CONTROLS") }
         panel(p, a, 8, 40, 312, 218)
-        val lines = m.text?.controls.orEmpty()
+        val lines = if (m.hubUp) m.text?.controls.orEmpty() else emptyList()
         if (lines.isEmpty()) return // the game's text not read yet: the panel stays empty
         var y = 50
         for (line in lines) {
@@ -201,26 +203,34 @@ object UfoScreens {
         }
     }
 
+    /** The shelf draws cartridges at this whole-number scale of their own 30x34 pixels (ADR 0012): the largest that leaves room for the name below. */
+    private const val SHELF_SCALE = 3
+
     private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
         val s = m.shelf
-        header(p, a, if (s != null) title(m, s.selectedId) else "", m.text?.year?.toString(), m.fps)
-        val plankY = 128
+        header(p, a, if (s != null) title(m, s.selectedId) else "", if (m.hubUp) m.text?.year?.toString() else null, m.fps)
+        val plankY = 146
         p.rect(0, plankY, w - 1, plankY, WHITE); p.rect(0, plankY + 1, w - 1, plankY + 5, 0xFF7840C8.toInt()); p.rect(0, plankY + 6, w - 1, plankY + 8, K)
-        if (s == null) return
+        if (s == null || !m.hubUp) return // no hub yet: an empty shelf, no cartridges, no title
         for (slot in 0 until s.count) {
             val x = ShelfModel.cartX(slot, s.pos)
             if (x < -ShelfModel.CART_W || x > w) continue
             val id = s.order.idAt(slot)
-            val lift = if (id == s.selectedId) 12 else 0
-            p.bitmap(a.cartridge(art(m, id), lit = false, webbed = true), x, plankY - 34 - lift)
+            val lift = if (id == s.selectedId) 10 else 0
+            p.bitmap(scaled(a.cartridge(art(m, id), lit = played(m, id), webbed = !played(m, id)), SHELF_SCALE), x, plankY - 34 * SHELF_SCALE - lift)
         }
-        p.bitmap(a.arrow, 2, plankY - 28)
-        p.bitmap(flipped(a.arrow), 302, plankY - 28)
-        // Under the plank: the selected game's name in the tall font, and its number and year.
-        m.text?.name?.let { textCenter(p, a.tall, w / 2, plankY + 20, it.uppercase()) }
+        p.bitmap(a.arrow, 2, plankY - 70)
+        p.bitmap(flipped(a.arrow), 302, plankY - 70)
+        // Under the plank: the selected game's name in the tall font, then its number and year.
+        m.text?.name?.let { textCenter(p, a.tall, w / 2, plankY + 18, it.uppercase()) }
         textCenter(p, a.normal, w / 2, plankY + 44, "NO. ${number(s.selectedId)}" + (m.text?.year?.let { "  $it" } ?: ""), LAVENDER)
-        p.hit(0, plankY - 50, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
+        p.hit(0, plankY - 34 * SHELF_SCALE - 12, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
+    }
+
+    private val scaledCache = HashMap<Long, android.graphics.Bitmap>()
+    private fun scaled(b: android.graphics.Bitmap, k: Int) = scaledCache.getOrPut(System.identityHashCode(b).toLong() shl 8 or k.toLong()) {
+        android.graphics.Bitmap.createScaledBitmap(b, b.width * k, b.height * k, false) // no filtering: nearest pixels
     }
 
     private val flips = HashMap<Int, android.graphics.Bitmap>()

@@ -65,6 +65,7 @@ object ButterscotchNative {
 
     /** Twinport (patch 0027): one string of a ds_map (the game's text table global.TEXT_META; its id is [peekGlobalReal]), or null. */
     external fun peekMapString(mapId: Int, key: String): String?
+    external fun peekGlobalStructString(globalName: String, field: String): String?
 
     /** Twinport (patch 0027): one string element of a global 1D array (global.mGameTitle), or null. */
     external fun peekGlobalArrayString(varName: String, index: Int): String?

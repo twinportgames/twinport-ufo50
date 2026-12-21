@@ -113,7 +113,7 @@ class RunnerHost(
     /** Sets a numeric global of the game on the render thread, between frames (patch 0026). Used to move the hub cursor from the companion; queued, so it is fire and forget. */
     fun setGlobalReal(name: String, value: Double) { if (!closed && runnerStarted) queue.add(Runnable { ButterscotchNative.pokeGlobalReal(name, value) }) }
 
-    /** The hub icons as (iconID, x, y, myMonoIcon) quadruples (myMonoIcon is the label frame pair the hub draws), or empty when the hub is not up. */
+    /** The hub icons as (iconID, x, y, myMonoIcon, dustedOff) groups of five (myMonoIcon is the 1-based label the hub draws; dustedOff is its played flag), or empty when the hub is not up. */
     private fun readIcons(): DoubleArray {
         if (iconObject == null) return DoubleArray(0)
         val ids = ButterscotchNative.peekAllInstancesReal(iconObject, "iconID") ?: return DoubleArray(0)
@@ -121,8 +121,9 @@ class RunnerHost(
         val xs = ButterscotchNative.peekAllInstancesReal(iconObject, "x") ?: return DoubleArray(0)
         val ys = ButterscotchNative.peekAllInstancesReal(iconObject, "y") ?: return DoubleArray(0)
         val ms = ButterscotchNative.peekAllInstancesReal(iconObject, "myMonoIcon") ?: return DoubleArray(0)
-        if (xs.size != ids.size || ys.size != ids.size || ms.size != ids.size) return DoubleArray(0)
-        return DoubleArray(ids.size * 4) { i -> when (i % 4) { 0 -> ids[i / 4]; 1 -> xs[i / 4]; 2 -> ys[i / 4]; else -> ms[i / 4] } }
+        val ds = ButterscotchNative.peekAllInstancesReal(iconObject, "dustedOff") ?: return DoubleArray(0)
+        if (xs.size != ids.size || ys.size != ids.size || ms.size != ids.size || ds.size != ids.size) return DoubleArray(0)
+        return DoubleArray(ids.size * 5) { i -> when (i % 5) { 0 -> ids[i / 5]; 1 -> xs[i / 5]; 2 -> ys[i / 5]; 3 -> ms[i / 5]; else -> ds[i / 5] } }
     }
 
     private val texts = java.util.concurrent.ConcurrentHashMap<Int, GameText>()
@@ -142,14 +143,16 @@ class RunnerHost(
     private fun readGameText(id: Int): GameText {
         val name = ButterscotchNative.peekGlobalArrayString("mGameTitle", id)
         val year = ButterscotchNative.peekGlobalArrayReal("mGameYear", id).takeIf { !it.isNaN() }?.toInt()
-        val map = ButterscotchNative.peekGlobalReal("TEXT_META").takeIf { !it.isNaN() }?.toInt()
         var desc: String? = null; var hist: String? = null; var ctl: List<String> = emptyList()
-        if (map != null && name != null) {
-            for (n in intArrayOf(id, id + 1)) {
-                if (ButterscotchNative.peekMapString(map, "game_name_$n") == name) {
-                    desc = ButterscotchNative.peekMapString(map, "game_description_$n"); hist = ButterscotchNative.peekMapString(map, "game_history_$n")
-                    val lines = (1..12).map { ButterscotchNative.peekMapString(map, "info_controls_${n}_$it") ?: "" }
+        // global.TEXT_META is a struct whose fields are game_name_N, game_description_N, game_history_N, info_controls_N_n. The numbering N is not
+        // the hub's id, so it is found by matching the name; N runs 1..51 in the pinned build.
+        if (name != null) {
+            for (n in 1..60) {
+                if (ButterscotchNative.peekGlobalStructString("TEXT_META", "game_name_$n") == name) {
+                    desc = ButterscotchNative.peekGlobalStructString("TEXT_META", "game_description_$n"); hist = ButterscotchNative.peekGlobalStructString("TEXT_META", "game_history_$n")
+                    val lines = (1..12).map { ButterscotchNative.peekGlobalStructString("TEXT_META", "info_controls_${n}_$it") ?: "" }
                     ctl = lines.dropLastWhile { it.isEmpty() }
+                    Log.i(TAG, "hub text key N=$n for id=$id")
                     break
                 }
             }
