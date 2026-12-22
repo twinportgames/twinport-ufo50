@@ -30,7 +30,7 @@ interface CompanionHost {
  */
 class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val shelf = ShelfModel()
-    private var tab = Tab.INFO
+    private var tab = Tab.SHELF // the cartridges first (user, 2026-12-22); INFO and CONTROLS are a tap away
     private var hub = HubProbe.State(false, null, null, 0)
     private var fps = 0
     private var shownGame = 0
@@ -54,9 +54,29 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids), hub.cursor) }
         }
         val c = hub.cursor
-        if (hub.up && c != null) { shelf.followCursor(c); shelf.shown(c)?.let { shownGame = it } }
+        if (hub.up && c != null) { shelf.followCursor(c); shelf.shown(c)?.let { show(it) } }
+        if (hub.up) preloadTexts()
         v.invalidate(); v.kick()
     }
+
+    /**
+     * The card (INFO, CONTROLS, header) changes to [game] only once the game's text for it has been read: the read takes a frame or
+     * more, and drawing the new cartridge with an empty card first made the screen flash on every D-pad step (user, 2026-12-22).
+     */
+    private fun show(game: Int, tries: Int = 0) {
+        if (game == shownGame) { wanted = game; return }
+        wanted = game
+        if (!hub.up || host.gameText(game + hub.base) != null || tries >= 30) { shownGame = game; v.invalidate(); return }
+        v.postDelayed({ if (wanted == game) show(game, tries + 1) }, 16)
+    }
+    private var wanted = 0
+
+    /** Asks for a few more games' text on every reading, so soon no step has to wait at all. Each read is queued for the render thread. */
+    private fun preloadTexts() {
+        var asked = 0
+        while (preloadNext < HubOrder.GAMES && asked < 2) { if (host.gameText(preloadNext + hub.base) == null) asked++; preloadNext++ }
+    }
+    private var preloadNext = 0
 
     private inner class CompanionView(context: Context) : NativeView(context, NativeFit.COMP_W, NativeFit.COMP_H) {
         private var last = 0L
@@ -88,7 +108,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         private fun rollRandom() {
             val pick = RandomPick.other(shelf.order.ids, shelf.selectedId) ?: return
             if (shelf.selectGame(pick) !is ShelfModel.Result.Select) return
-            shownGame = pick; die = die % 6 + 1; randomPressed = true
+            show(pick); die = die % 6 + 1; randomPressed = true
             host.moveHubCursor(hub.toGameValue(pick))
             postDelayed({ randomPressed = false; invalidate() }, 180)
             invalidate(); kick()
@@ -113,7 +133,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
                         shelfTouch = false
                         val r = shelf.up(x, tMs)
                         if (r is ShelfModel.Result.Select) {
-                            shownGame = r.gameId
+                            show(r.gameId)
                             if (hub.up) host.moveHubCursor(hub.toGameValue(r.gameId))
                         }
                     }
