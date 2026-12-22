@@ -171,6 +171,9 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
         private set
     private var velocity = 0f // slots per second
     private var snapTo: Int? = null
+    private var pending: Int? = null // a choice made here that the hub has not reported back yet
+    private var pendingReads = 0
+    private var stale = -1 // what was selected before that choice: the value a late reading still shows
     private enum class Touch { NONE, DOWN, DRAG }
     private var touch = Touch.NONE
     private var downX = 0; private var downPos = 0f
@@ -205,8 +208,17 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
      */
     fun shown(cursor: Int?): Int? = if (cursor != null && order.cursorFor(cursor) >= 0) cursor else selectedId.takeIf { it >= 0 }
 
-    /** The game's own cursor moved (controller on the top screen): follow it. */
+    /**
+     * The game's own cursor moved (controller on the top screen): follow it. After a choice made here (a tap, RANDOM) the hub's cursor
+     * is read a moment late: until it reports that choice, readings that still name the cartridge chosen before (at most [PENDING_READS]
+     * of them) are ignored, so the shelf does not start back towards the old cartridge and then turn round (the RANDOM roll's jitter, user 2026-12-22).
+     */
     fun followCursor(gameId: Int) {
+        val p = pending
+        if (p != null) {
+            if (gameId == stale && gameId != p && --pendingReads > 0) return
+            pending = null
+        }
         if (order.cursorFor(gameId) < 0 || gameId == selectedId) return
         selectedId = gameId
         if (touch == Touch.NONE) { snapTo = selectedSlot; velocity = 0f }
@@ -259,7 +271,9 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
     private fun step(d: Int): Result = select((selectedSlot + d).coerceIn(0, count - 1))
 
     private fun select(slot: Int): Result {
+        stale = selectedId
         selectedId = order.idAt(slot); snapTo = slot; velocity = 0f
+        pending = selectedId; pendingReads = PENDING_READS
         return Result.Select(selectedId)
     }
 
@@ -290,6 +304,8 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
         const val FLING_MIN = 1.5f
         const val SNAP_BELOW = 1.2f
         const val FRICTION = 3.2f
+        /** Hub cursor readings (one about every 200 ms) that may still be stale after a choice made on the shelf. */
+        const val PENDING_READS = 5
         const val SNAP_RATE = 14f
         const val CART_W = 90
 

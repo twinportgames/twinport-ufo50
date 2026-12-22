@@ -469,4 +469,38 @@ class TextFitTest {
         assertEquals(14, out.size); assertTrue(out.last().endsWith("..."))
         assertEquals(listOf(""), TextFit.wrap("", n)) // blank lines stay as spacing
     }
+
+    /** RANDOM jitter (user, 2026-12-22): the hub cursor is read up to a poll late, and the stale reading pulled the shelf back. */
+    @Test fun aChoiceOnTheShelfIsNotUndoneByALateHubReading() {
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        shelf.followCursor(3); repeat(100) { shelf.update(0.016f) }
+        assertTrue(shelf.selectGame(40) is ShelfModel.Result.Select) // RANDOM rolled 40; the hub is told, but still reports 3
+        shelf.followCursor(3); shelf.update(0.016f)
+        assertEquals(40, shelf.selectedId)
+        val p1 = shelf.pos
+        shelf.followCursor(3); shelf.update(0.016f)
+        assertTrue("keeps moving towards the roll, never back", shelf.pos > p1)
+        shelf.followCursor(40) // the hub caught up
+        repeat(200) { shelf.update(0.016f) }
+        assertEquals(40f, shelf.pos)
+        shelf.followCursor(3) // now a real move by controller back to 3 is followed at once
+        assertEquals(3, shelf.selectedId)
+    }
+
+    @Test fun aControllerMoveRightAfterAChoiceIsStillFollowed() {
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        shelf.followCursor(3)
+        shelf.selectGame(40)
+        shelf.followCursor(41) // neither the old cartridge nor the choice: the player moved on the top screen
+        assertEquals(41, shelf.selectedId)
+    }
+
+    @Test fun aHubThatNeverTakesTheChoiceWinsAfterAFewReadings() {
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        shelf.followCursor(3)
+        shelf.selectGame(40)
+        repeat(ShelfModel.PENDING_READS - 1) { shelf.followCursor(3); assertEquals(40, shelf.selectedId) }
+        shelf.followCursor(3)
+        assertEquals(3, shelf.selectedId)
+    }
 }
