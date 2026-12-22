@@ -356,3 +356,13 @@ class FilterMirrorTest {
         assertEquals(null, d.offer(emptyList())); assertEquals(null, d.offer(emptyList())); assertEquals(emptyList<Int>(), d.offer(emptyList()))
     }
 }
+
+class PauseLayoutTest {
+    @org.junit.Test fun fourRowsFitTheMainCanvasAndTheLongestLabelFitsThePanel() {
+        val L = UfoScreens.PauseLayout
+        assertTrue(L.panelBottom(4) < NativeFit.MAIN_H)
+        assertTrue(L.rowY(1) - L.rowY(0) >= 20) // the grey bar (20 px) of one row never covers the next
+        assertTrue("QUIT TO LAUNCHER".length * 8 + 2 * 24 <= L.X1 - L.X0) // room for the arrow on both sides
+        assertTrue("FPS COUNTER: OFF".length * 8 + 2 * 24 <= L.X1 - L.X0)
+    }
+}
