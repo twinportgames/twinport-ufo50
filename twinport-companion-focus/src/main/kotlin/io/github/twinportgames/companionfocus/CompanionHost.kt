@@ -74,7 +74,7 @@ class CompanionHost(
             return try {
                 p.onTouch = { kickGuard("companion touch") }
                 p.onForwarded = { kickGuard("key on companion") }
-                p.onTextEntryChanged = { on -> if (!on) kickGuard("text entry off") }
+                p.onTextEntryChanged = { on -> if (on) handler.removeCallbacks(guard) else kickGuard("text entry off", force = true) }
                 p.setFocusLock(effectiveLock())
                 p.setContentView(content(p))
                 p.setOnDismissListener { if (presentation === p) { presentation = null; coverLost("dismissed by the system") } }
@@ -228,10 +228,13 @@ class CompanionHost(
 
     // ---- focus guard ----
 
+    private var forceOnce = false
     private val guard = Runnable { runGuard() }
 
-    private fun kickGuard(why: String) {
+    /** [force]: reclaim once even if we still look top resumed (after typing a note, when the companion held the focus on purpose). */
+    private fun kickGuard(why: String, force: Boolean = false) {
         if (!lifecycle.guardActive) return
+        if (force) forceOnce = true
         log("focus check: $why")
         handler.removeCallbacks(guard)
         handler.postDelayed(guard, GUARD_DELAY_MS) // debounce, and time for the top-resumed callback to arrive
@@ -239,7 +242,8 @@ class CompanionHost(
 
     private fun runGuard() {
         val textEntry = presentation?.textEntry == true
-        if (!lifecycle.guardActive || !FocusPolicy.shouldReclaim(lifecycle.resumed, topResumed, activity.isFinishing, textEntry, effectiveLock())) return
+        val force = forceOnce; forceOnce = false
+        if (!lifecycle.guardActive || !FocusPolicy.shouldReclaim(lifecycle.resumed, topResumed && !force, activity.isFinishing, textEntry, effectiveLock())) return
         if (!reclaimLimit.allow(SystemClock.uptimeMillis())) { log("focus reclaim skipped: too many in 10 s"); return }
         releaseHeld("reclaim")
         val how = try {

@@ -9,6 +9,7 @@ import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.SearchEvent
+import android.view.View
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -60,16 +61,31 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
     }
 
     /**
-     * Typing mode. On: the window becomes focusable so the soft keyboard can attach, the keyboard's keys and Back stay here, and
-     * the controller's are still handed to the host. Off: never focusable again. Turn it off as soon as the note is done.
+     * Typing mode. On: the window becomes focusable, [editor] (the note's edit view) takes view focus and the soft keyboard is shown
+     * for it; the keyboard's keys and Back stay here, the controller's are still handed to the host, and CompanionHost's focus guard
+     * pauses (the keyboard window taking focus is expected). Off (done, Back, or a tap outside the edit): the keyboard is hidden, the
+     * window is unfocusable again and the host takes the controller back once.
      */
-    fun setTextEntry(on: Boolean) {
+    fun setTextEntry(on: Boolean, editor: View? = null) {
         if (textEntry == on) return
         textEntry = on
-        applyFocusable()
-        if (!on) hideSystemBars()
+        val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        if (on) {
+            applyFocusable()
+            textEditor = editor
+            // The flag change reaches the window manager on the next traversal; the keyboard can only attach once the window has focus.
+            editor?.post { editor.requestFocus(); imm?.showSoftInput(editor, 0) }
+        } else {
+            val token = (textEditor ?: window?.decorView)?.windowToken
+            if (token != null) imm?.hideSoftInputFromWindow(token, 0)
+            textEditor?.clearFocus(); textEditor = null
+            applyFocusable()
+            hideSystemBars()
+        }
         onTextEntryChanged?.invoke(on)
     }
+
+    private var textEditor: View? = null
 
     /** Follows the system focus lock: focusable (and handing every key on) while the controller is locked to this screen. */
     fun setFocusLock(lock: FocusLock) {

@@ -31,9 +31,13 @@ Every activity of the port gets its own `CompanionHost` (launcher, browser, game
 
 ## What it does
 
-- **`CompanionPresentation`**: `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`, hides the second display's system bars, and wraps the window's `Window.Callback`: any key or joystick-class motion event it receives is handed to the host activity (`dispatchKeyEvent`, `dispatchGenericMotionEvent`). Touch, mouse and stylus stay with the companion. `setTextEntry(true)` makes it focusable while a note is typed, so the soft keyboard can attach; the keyboard's keys and Back then stay with the companion, the controller's still go to the host, and the focus guard is suspended until `setTextEntry(false)`.
+- **`CompanionPresentation`**: `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`, hides the second display's system bars, and wraps the window's `Window.Callback`: any key or joystick-class motion event it receives is handed to the host activity (`dispatchKeyEvent`, `dispatchGenericMotionEvent`). Touch, mouse and stylus stay with the companion. `setTextEntry(true, editView)` is the typing mode (Sisyphus notes, Void Stranger's notebook WRITE tool): the window becomes focusable, the edit view takes focus and the soft keyboard is shown for it; the keyboard's keys and Back stay with the companion, the controller's still go to the host, and the focus guard pauses (the keyboard window is an expected focus target). `setTextEntry(false)`, on done, Back or a tap outside the edit, hides the keyboard, makes the window unfocusable again and reclaims the controller once. Without typing mode an unfocusable window cannot hold the keyboard: it closes at the next tap.
 - **Cover lifecycle**: shown at `onStart`, kept through `onPause`, dismissed at `onStop` and on finish. Between two of our activities the incoming one shows its cover first and the outgoing one's is dismissed in the same call, so there is no gap and never two. Display added, removed or changed: the cover follows; a cover the system cancels is put back (at most 5 times in 10 s).
 - **Focus guard**, only while resumed: on resume, on `onTopResumedActivityChanged(false)`, on window-focus loss, on a companion touch and on a key that arrived at the companion, it waits 300 ms and then, if the activity is resumed but **not top resumed**, calls `ActivityManager.moveTaskToFront(taskId, 0)` (fallback without the permission: `startActivity` of itself with `FLAG_ACTIVITY_REORDER_TO_FRONT` and `setLaunchDisplayId`), requests view focus, and re-shows the cover so it is above whatever was started over it. At most 4 reclaims in 10 s.
+
+## Consumers
+
+UFO 50 (first, launcher and game), then Sisyphus and Ay Caramba (several activities, notes), Void Stranger (notebook WRITE tool: replace its bare `showSoftInput` with `setTextEntry`).
 
 ## Limits
 
@@ -41,4 +45,5 @@ Every activity of the port gets its own `CompanionHost` (launcher, browser, game
 - Window focus is per display, so `hasWindowFocus()` does not tell whether the controller reaches us; top-resumed state is the signal. If the shade or a system dialog takes focus we are still top resumed and the guard does nothing, on purpose.
 - `View.requestFocus()` alone never moves display focus. Without a task reorder only a user touch on the game's screen does.
 - A focusable window of another app above ours on the second display (an app started from the lower-screen launcher, the system's navigation bar there) can still take display focus when touched. The guard takes it back within about 300 ms; it cannot prevent it.
+- **Keyboard placement, to verify on the Duo:** Android shows the soft keyboard on the display of the focused editor only when that display's IME policy is local (displays that support system decorations); otherwise it falls back to the default display. The Duo's second display has its own navigation bar, so local is expected. Either way the text goes to the note.
 - After Home or Recents nothing is reclaimed and the cover is gone: the lower screen belongs to the system again.
