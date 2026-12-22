@@ -439,3 +439,34 @@ class CartridgeDepthTest {
         }
     }
 }
+
+class TextFitTest {
+    private val n = UfoScreens.MSG_CHARS
+
+    @org.junit.Test fun everyLineFitsTheBoxForTheLongestStatusStrings() {
+        val worst = listOf(
+            "CHECKING AUDIOGROUP_BGM26.DAT...",
+            "COPYING AUDIOGROUP_BGM41.DAT  (41/519)", "206 OF 390 MB",
+            "IMPORT DONE: 519 FILES COPIED AND VERIFIED (SIZE + MD5) ON THE SD CARD.",
+            "IMPORT FAILED", "IOEXCEPTION: CLOSE FAILED: EIO (I/O ERROR)",
+            "/STORAGE/6132-6335/TWINPORT/UFO50-GAME/TEXTURES/TEXTURE_PAGE_0042_VERY_LONG_NAME.PNG",
+        )
+        val out = TextFit.lines(worst, n, 14)
+        assertTrue(out.all { it.length <= n })
+        assertTrue(out.size <= 14)
+        assertEquals(listOf("CHECKING", "AUDIOGROUP_BGM26.DAT..."), TextFit.wrap("CHECKING AUDIOGROUP_BGM26.DAT...", 23))
+    }
+
+    @org.junit.Test fun pathsBreakAfterASeparatorAndNothingIsLost() {
+        val p = "/STORAGE/6132-6335/TWINPORT/UFO50-GAME/DATA.WIN"
+        val w = TextFit.wrap(p, n)
+        assertEquals(p, w.joinToString(""))
+        assertTrue(w.dropLast(1).all { it.last() in "/_.-" })
+    }
+
+    @org.junit.Test fun tooManyLinesEndInAnEllipsis() {
+        val out = TextFit.lines((1..30).map { "PROBLEM $it" }, n, 14)
+        assertEquals(14, out.size); assertTrue(out.last().endsWith("..."))
+        assertEquals(listOf(""), TextFit.wrap("", n)) // blank lines stay as spacing
+    }
+}

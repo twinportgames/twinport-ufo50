@@ -30,6 +30,52 @@ object TabStrip {
     }
 }
 
+/**
+ * Fits status text into a message box (user bug 2026-12-22: file-check lines ran past the box on the top screen). Each line is word-wrapped
+ * at [maxChars]; a word longer than that (a path, a file name) breaks after its last '/', '_', '.' or '-' that fits, else hard.
+ * More than [maxLines] lines: the last kept one ends in "...".
+ */
+object TextFit {
+    fun lines(text: List<String>, maxChars: Int, maxLines: Int): List<String> {
+        val out = ArrayList<String>()
+        for (para in text) out += wrap(para, maxChars)
+        if (out.size <= maxLines) return out
+        val kept = out.take(maxLines).toMutableList()
+        val last = kept.last()
+        kept[kept.lastIndex] = (if (last.length > maxChars - 3) last.take(maxChars - 3) else last) + "..."
+        return kept
+    }
+
+    fun wrap(para: String, maxChars: Int): List<String> {
+        val out = ArrayList<String>(); var line = ""
+        fun flush() { out += line; line = "" }
+        for (w0 in para.split(' ').filter { it.isNotEmpty() }) {
+            var w = w0
+            val t = if (line.isEmpty()) w else "$line $w"
+            if (t.length <= maxChars) { line = t; continue }
+            if (line.isNotEmpty() && w.length <= maxChars) { flush(); line = w; continue }
+            // A word too long for any line: fill the current line, then break it at a separator where possible.
+            if (line.isNotEmpty()) {
+                val room = maxChars - line.length - 1
+                val cut = breakAt(w, room)
+                if (cut > 0) { line = "$line ${w.take(cut)}"; w = w.drop(cut) }
+                flush()
+            }
+            while (w.length > maxChars) { val cut = breakAt(w, maxChars).takeIf { it > 0 } ?: maxChars; out += w.take(cut); w = w.drop(cut) }
+            line = w
+        }
+        if (line.isNotEmpty() || out.isEmpty()) flush()
+        return out
+    }
+
+    /** The length of the longest prefix of [w] no longer than [room] that ends just after a separator; 0 if none. */
+    private fun breakAt(w: String, room: Int): Int {
+        if (room <= 0) return 0
+        for (i in minOf(room, w.length) downTo 1) if (w[i - 1] in "/_.-") return i
+        return 0
+    }
+}
+
 /** The shelf's RANDOM button on the 320x240 companion canvas: right of the name, above the tabs (user-approved mock, 2026-12-22). */
 object RandomButton {
     const val X = 238; const val Y = 180; const val W = 78; const val H = 17

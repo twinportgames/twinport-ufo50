@@ -91,9 +91,13 @@ object UfoScreens {
         }
     }
 
+    /** Characters per line in the message boxes: the same 10 px margin on the right as on the left (8 px game font, 6 px own font). */
+    const val MSG_CHARS = (372 - 10 - 182) / 8
+    const val OWN_MSG_CHARS = (372 - 10 - 182) / io.github.twinportgames.core.PixelFont.ADVANCE
+
     private fun message(p: Pen, a: UfoArt, lines: List<String>, okLabel: String?) {
         panel(p, a, 172, 10, 372, 190)
-        lines.take(14).forEachIndexed { i, l -> text(p, a.normal, 182, 20 + i * 11, l) }
+        TextFit.lines(lines, MSG_CHARS, 14).forEachIndexed { i, l -> text(p, a.normal, 182, 20 + i * 11, l) }
         if (okLabel != null) {
             panel(p, a, 172, 194, 372, 216 - 1)
             text(p, a.tall, 186, 198, okLabel)
@@ -369,7 +373,7 @@ object UfoScreens {
         ownBg(p, w, h)
         ownDisk(p, 40, 28); p.ownShadow(24, 92, "UFO 50", YELLOW, bold = true)
         ownPanel(p, 172, 16, 372, 190)
-        lines.take(15).forEachIndexed { i, l -> p.own(182, 26 + i * 10, l, WHITE) }
+        TextFit.lines(lines, OWN_MSG_CHARS, 15).forEachIndexed { i, l -> p.own(182, 26 + i * 10, l, WHITE) }
         if (okLabel != null) {
             ownPanel(p, 172, 194, 372, 213, WHITE); p.ownCenter(272, 200, okLabel, K, bold = true)
             p.hit(0, 0, w - 1, h - 1, UfoLayout.ID_ITEM)
