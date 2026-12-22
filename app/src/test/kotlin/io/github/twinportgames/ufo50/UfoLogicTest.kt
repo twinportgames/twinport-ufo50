@@ -226,10 +226,11 @@ class HubProbeTest {
 
 class ControlTextTest {
     @org.junit.Test fun iconThenLabel() {
-        assertEquals(listOf(ControlText.Token("", 5), ControlText.Token(" JUMP", null)), ControlText.split("[2: JUMP"))
+        // The game's default pad map: "2" is gp_face1 (frame 4), "1" is gp_face3 (frame 6).
+        assertEquals(listOf(ControlText.Token("", 4), ControlText.Token(" JUMP", null)), ControlText.split("[2: JUMP"))
     }
     @org.junit.Test fun holdPrefix() {
-        assertEquals(listOf(ControlText.Token("HOLD ", null), ControlText.Token("", 4), ControlText.Token(" SACRIFICE", null)), ControlText.split("HOLD [1: SACRIFICE"))
+        assertEquals(listOf(ControlText.Token("HOLD ", null), ControlText.Token("", 6), ControlText.Token(" SACRIFICE", null)), ControlText.split("HOLD [1: SACRIFICE"))
     }
     @org.junit.Test fun dpadAndStartAreIconsToo() {
         assertEquals(listOf(ControlText.Token("", 1), ControlText.Token(" BUY MODULES", null)), ControlText.split("[D: BUY MODULES"))
@@ -502,5 +503,62 @@ class TextFitTest {
         repeat(ShelfModel.PENDING_READS - 1) { shelf.followCursor(3); assertEquals(40, shelf.selectedId) }
         shelf.followCursor(3)
         assertEquals(3, shelf.selectedId)
+    }
+}
+
+class PadGlyphsTest {
+    private val retroid = io.github.twinportgames.buttons.LayoutDetector.buttonLayout(
+        io.github.twinportgames.buttons.LayoutSetting.AUTO, io.github.twinportgames.buttons.PadInfo(0x2022, 0x3001, "Retroid Pocket Controller"))
+    private val xbox = io.github.twinportgames.buttons.LayoutDetector.buttonLayout(
+        io.github.twinportgames.buttons.LayoutSetting.AUTO, io.github.twinportgames.buttons.PadInfo(0x045E, 0x0B13, "Xbox Wireless Controller"))
+    private val positionalNintendo = io.github.twinportgames.buttons.ButtonLayout(io.github.twinportgames.buttons.Layout.NINTENDO, systemSwapActive = false)
+    private fun icon(token: String) = ControlText.split(token).single().icon!!
+    /** The letter a set shows on a face frame. */
+    private fun letter(set: PadGlyphs.IconSet, frame: Int) = set.faces[frame - 4]
+
+    @org.junit.Test fun retroidGetsSwitchIcons() {
+        assertEquals(PadGlyphs.IconSet.SWITCH, PadGlyphs.setFor(retroid, 0))
+        assertEquals(PadGlyphs.IconSet.SWITCH, PadGlyphs.setFor(retroid, null)) // the pad wins over the game's own choice
+    }
+    @org.junit.Test fun xboxPadGetsXboxIcons() {
+        assertEquals(PadGlyphs.IconSet.XBOX, PadGlyphs.setFor(xbox, 2))
+    }
+    @org.junit.Test fun noPadFallsBackToTheGamesSet() {
+        assertEquals(PadGlyphs.IconSet.XBOX, PadGlyphs.setFor(null, 0))
+        assertEquals(PadGlyphs.IconSet.PLAYSTATION, PadGlyphs.setFor(null, 1))
+        assertEquals(PadGlyphs.IconSet.GENERIC, PadGlyphs.setFor(null, 2))
+        assertEquals(PadGlyphs.IconSet.GENERIC, PadGlyphs.setFor(null, null))
+    }
+    @org.junit.Test fun retroidShowsTheSameLettersAsTheTopScreen() {
+        // The top screen draws the Xbox set with the game's frames: "[2:" is A, "[1:" is X. The Retroid pad sends keycodes by
+        // printed label, so those are the buttons printed A and X; the Switch set must show the same letters.
+        for (token in listOf("[1:", "[2:")) {
+            val game = icon(token)
+            val drawn = PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, game)
+            assertEquals(letter(PadGlyphs.IconSet.XBOX, game), letter(PadGlyphs.IconSet.SWITCH, drawn))
+        }
+        assertEquals(5, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, icon("[2:"))) // the Switch set's A
+        assertEquals(7, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, icon("[1:"))) // the Switch set's X
+    }
+    @org.junit.Test fun xboxPadKeepsTheGamesFrames() {
+        for (f in 0..14) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.XBOX, xbox, f))
+    }
+    @org.junit.Test fun positionalNintendoPadShowsItsPrintedLetters() {
+        // gp_face1 is the south button there, printed B: the Switch set's own frame for it.
+        assertEquals('B', letter(PadGlyphs.IconSet.SWITCH, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, positionalNintendo, 4)))
+        assertEquals('Y', letter(PadGlyphs.IconSet.SWITCH, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, positionalNintendo, 6)))
+    }
+    @org.junit.Test fun dpadShouldersAndStartKeepTheirFrames() {
+        for (f in listOf(0, 1, 2, 3, 8, 9, 10, 11, 12, 13)) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, f))
+    }
+    @org.junit.Test fun setsWithoutLettersKeepTheGamesFrames() {
+        for (f in 4..7) {
+            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.GENERIC, retroid, f))
+            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.PLAYSTATION, null, f))
+        }
+    }
+    @org.junit.Test fun gameSetFollowsTheGamesOwnOrder() {
+        // scrDefineIconStyles: JOY_TYPE_XBOX 0, JOY_TYPE_PLAYSTATION 1, JOY_TYPE_GENERIC 2.
+        assertEquals(listOf(6102, 6100, 6099), listOf(0, 1, 2).map { PadGlyphs.gameSet(it).sprite })
     }
 }

@@ -59,8 +59,12 @@ class UfoArt(
     val tall: UfoFont, val normal: UfoFont, val plain: UfoFont,
     private val infoBar: Frame, private val corner: Frame, private val edge: Frame,
     val bodies: List<Bitmap>, private val graphics: List<Frame>, val webs: List<Bitmap>,
-    val infoIcons: List<Bitmap>, val joy: List<Bitmap>,
+    val infoIcons: List<Bitmap>, private val joySets: Map<PadGlyphs.IconSet, List<Bitmap>>,
 ) {
+    /** Frame [frame] of the pad icon set [set]; a set the data.win does not hold falls back to the Generic one, which always loads. */
+    fun joyIcon(set: PadGlyphs.IconSet, frame: Int): Bitmap? = (joySets[set] ?: joySets[PadGlyphs.IconSet.GENERIC])?.getOrNull(frame)
+    fun hasJoySet(set: PadGlyphs.IconSet) = joySets.containsKey(set)
+
     private val panels = HashMap<Long, Bitmap>()
     private val barSegs = HashMap<Long, Bitmap>()
     private val labelBitmaps = HashMap<Int, Bitmap>()
@@ -112,7 +116,7 @@ class UfoArt(
         const val UFO50 = 6303; const val LIBRARY_BG = 6105; const val PAUSE_BG = 6127; const val MENU_HAND = 6112; const val MENU_ARROW = 6107
         const val FONT_TALL = 6061; const val FONT_DEFAULT = 6048; const val FONT_PLAIN = 6050; const val INFO_BAR = 6086
         const val BORDER = 6110; const val ICON_EMPTY = 6082; const val ICON_GRAPHICS = 6083; const val COBWEB_FULL = 6080
-        const val INFO_ICONS = 6088; const val JOY_ICONS = 6099
+        const val INFO_ICONS = 6088
         const val GAMES = 50
 
         private fun frame(read: SpriteReader, sprite: Int, index: Int, w: Int, h: Int): Frame? {
@@ -130,6 +134,16 @@ class UfoArt(
                 cells += f
             }
             return if (cells[33] == null) null else UfoFont(cells, cellH) // 'A' must exist
+        }
+
+        /** The pad icon sets (16x8 frames). Generic is required; a set with a missing frame is left out and Generic stands in for it. */
+        private fun joySets(bmp: (Int, Int, Int, Int) -> Bitmap?): Map<PadGlyphs.IconSet, List<Bitmap>>? {
+            val out = HashMap<PadGlyphs.IconSet, List<Bitmap>>()
+            for (set in PadGlyphs.IconSet.values()) {
+                val frames = (0 until set.frames).map { bmp(set.sprite, it, 16, 8) }
+                if (frames.all { it != null }) out[set] = frames.filterNotNull()
+            }
+            return if (out.containsKey(PadGlyphs.IconSet.GENERIC)) out else null
         }
 
         /** Decodes everything, or null when the data.win does not hold the expected sprites. Blocking; run it off the UI thread. */
@@ -151,7 +165,7 @@ class UfoArt(
                 graphics = (0 until GAMES * 2).map { frame(read, ICON_GRAPHICS, it, 24, 24) ?: return null },
                 webs = (bmp(COBWEB_FULL, 0, 32, 36) ?: return null).let { first -> listOf(first) + (1 until Cobweb.FRAMES).map { bmp(COBWEB_FULL, it, 32, 36) ?: first } },
                 infoIcons = (0 until 14).map { bmp(INFO_ICONS, it, 18, 9) ?: return null },
-                joy = (0 until 14).map { bmp(JOY_ICONS, it, 16, 8) ?: return null },
+                joySets = joySets(::bmp) ?: return null,
             )
         }
     }

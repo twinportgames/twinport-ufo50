@@ -29,6 +29,7 @@ dependencies {
     implementation(project(":engine"))
     implementation(project(":core"))
     implementation(project(":twinport-companion-focus"))
+    implementation(project(":twinport-buttons"))
     implementation("androidx.drawerlayout:drawerlayout:1.1.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20231013")

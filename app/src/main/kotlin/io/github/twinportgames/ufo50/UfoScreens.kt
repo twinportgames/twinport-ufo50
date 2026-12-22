@@ -23,6 +23,8 @@ class CompanionModel(
     val base: Int = 1,                  // the hub's smallest iconID (game id + base = iconID), for the per-cartridge cobweb
     val randomPressed: Boolean = false, // RANDOM just tapped: yellow label
     val die: Int = 3,                   // the face (1..6) RANDOM's die shows
+    val pad: io.github.twinportgames.buttons.ButtonLayout? = null, // the layout of the pad in use, null when none is known
+    val joyType: Int? = null,           // the game's own pad icon set (global.joyType[0]), null when not read
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -224,16 +226,22 @@ object UfoScreens {
         if (lines.isEmpty()) return // the game's text not read yet: the panel stays empty
         var y = 50
         for (line in lines) {
-            if (line.isNotEmpty()) controlLine(p, a, 20, y, line)
+            if (line.isNotEmpty()) controlLine(p, a, m, 20, y, line)
             y += 14
         }
     }
 
-    /** One CONTROLS line: the game writes a button as "[n:" in front of its label; n picks the pad icon. */
-    private fun controlLine(p: Pen, a: UfoArt, x0: Int, y: Int, line: String) {
+    /**
+     * One CONTROLS line: the game writes a button as "[n:" in front of its label; n picks the pad icon. The icon comes from the set
+     * that matches the pad in use (PadGlyphs), so it shows the letter printed on the button.
+     */
+    private fun controlLine(p: Pen, a: UfoArt, m: CompanionModel, x0: Int, y: Int, line: String) {
         var x = x0
+        val wanted = PadGlyphs.setFor(m.pad, m.joyType)
+        // A set the data.win lacks: the Generic set with the game's own frame, never another set's frame number.
+        val set = if (a.hasJoySet(wanted)) wanted else PadGlyphs.IconSet.GENERIC
         for (tok in ControlText.split(line)) {
-            if (tok.icon != null) { a.joy.getOrNull(tok.icon)?.let { p.bitmap(it, x, y - 2) }; x += 18 }
+            if (tok.icon != null) { a.joyIcon(set, PadGlyphs.frame(set, m.pad, tok.icon))?.let { p.bitmap(it, x, y - 2) }; x += 18 }
             else { text(p, a.normal, x, y, tok.text.uppercase(), null); x += 8 * tok.text.length }
         }
     }

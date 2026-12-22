@@ -1,5 +1,8 @@
 package io.github.twinportgames.ufo50
 
+import io.github.twinportgames.buttons.ButtonLayout
+import io.github.twinportgames.buttons.Keys
+import io.github.twinportgames.buttons.Layout
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -390,6 +393,8 @@ object HubProbe {
     const val ICON_OBJECT = "oIcon"
     const val CURSOR = "selGame"
     val GLOBALS = listOf(CURSOR)
+    /** global.joyType[0]: the pad icon set the game draws for player 1 (see PadGlyphs.gameSet). */
+    val ARRAYS = listOf(io.github.twinportgames.ufo50.engine.ArrayProbe("joyType", 0))
     /** Values per icon in the host's snapshot: iconID, x, y, myMonoIcon, dustedOff, excluded. */
     const val STRIDE = 6
     val OBJECTS = listOf(HUB_OBJECT)
@@ -458,11 +463,18 @@ object HubProbe {
 
 /** Splits a CONTROLS line of the game's text ("HOLD [1: SACRIFICE") into text runs and pad-icon tokens ("[n:"). */
 object ControlText {
-    /** [icon] is a frame of the game's sJoyIconsGeneric: 0-3 the D-pad up, down, left, right, 4-7 buttons 1-4, 13 start. */
+    /**
+     * [icon] is the frame of the game's pad icon sprites (sJoyIcons*) that the game itself draws for the token: 0-3 the D-pad up, down,
+     * left, right, 4-7 the face buttons gp_face1-4, 13 start. [PadGlyphs] turns it into the frame for the pad in use.
+     */
     data class Token(val text: String, val icon: Int?)
-    private val ICON = Regex("\\[([UDLR1234SE]):")
-    /** The game's own reading of a token (scrDrawTextInput): a D-pad direction, a numbered button, or start (S and E). Default bindings. */
-    private fun frame(c: Char) = when (c) { 'U' -> 0; 'D' -> 1; 'L' -> 2; 'R' -> 3; 'S', 'E' -> 13; else -> 4 + (c - '1') }
+    private val ICON = Regex("\\[([UDLR12SE]):")
+    /**
+     * The game's own reading of a token (scrDrawTextInput): entry 0-3 of its pad map for a D-pad direction, entry 4 for "1", entry 5
+     * for "2", entry 6 for start (S and E). With the game's default pad map entry 4 is gp_face3 and entry 5 is gp_face1, so "[1:" is
+     * the X of an Xbox pad and "[2:" its A. A pad map the player changed in the game is not followed.
+     */
+    private fun frame(c: Char) = when (c) { 'U' -> 0; 'D' -> 1; 'L' -> 2; 'R' -> 3; 'S', 'E' -> 13; '1' -> PadGlyphs.FACE3; else -> PadGlyphs.FACE1 }
     fun split(line: String): List<Token> {
         val out = ArrayList<Token>(); var at = 0
         for (m in ICON.findAll(line)) {
@@ -483,5 +495,44 @@ class OrderDebounce(private val needed: Int = 3) {
         if (ids == null) { candidate = null; seen = 0; return null }
         if (ids == candidate) seen++ else { candidate = ids; seen = 1 }
         return if (seen == needed) ids else null
+    }
+}
+
+/**
+ * Which of the game's pad icon sprites the companion draws, and which frame of it, so a prompt names the button printed on the
+ * pad in the player's hands (ADR 0014, ADR 0022). The game has four sets with the same frame order: 0-3 D-pad, 4-7 gp_face1-4,
+ * 8-11 shoulders and triggers, 12 select, 13 start. Its own choice (global.joyType, an index into JOY_TYPE_SPRITE) only knows
+ * Xbox, PlayStation and Generic, and takes any pad it does not recognise for an Xbox pad.
+ */
+object PadGlyphs {
+    /** [sprite] is the SPRT index in the pinned build; [faces] the letters its frames 4-7 show, empty when they are not letters. */
+    enum class IconSet(val sprite: Int, val frames: Int, val faces: String) {
+        XBOX(6102, 15, "ABXY"), PLAYSTATION(6100, 14, ""), GENERIC(6099, 14, ""), SWITCH(6101, 15, "BAYX")
+    }
+    const val FACE1 = 4
+    const val FACE3 = 6
+    /** The keycode the app's pad router feeds to gp_face1-4 (GamepadRouter passes keycodes through unchanged). */
+    private val FACE_KEYS = intArrayOf(Keys.BUTTON_A, Keys.BUTTON_B, Keys.BUTTON_X, Keys.BUTTON_Y)
+
+    /** The set the game itself draws on the top screen: global.joyType[0] in the order of the game's scrDefineIconStyles. */
+    fun gameSet(joyType: Int?): IconSet = when (joyType) { 0 -> IconSet.XBOX; 1 -> IconSet.PLAYSTATION; else -> IconSet.GENERIC }
+
+    /** The set for the pad in use: Switch icons for a pad with Nintendo labels, Xbox icons for one with Xbox labels; no pad known: the game's. */
+    fun setFor(pad: ButtonLayout?, joyType: Int?): IconSet = when (pad?.layout) {
+        Layout.NINTENDO -> IconSet.SWITCH
+        Layout.XBOX -> IconSet.XBOX
+        null -> gameSet(joyType)
+    }
+
+    /**
+     * The frame of [set] to draw where the game draws [gameFrame]. A face button becomes the frame showing the letter printed on the
+     * physical button that reaches that gp_face input: on the Retroid pad, which sends keycodes by printed label, gp_face1 is the
+     * button printed A, so the Switch set's A is drawn (the top screen shows the Xbox set's A). Everything else keeps its frame.
+     */
+    fun frame(set: IconSet, pad: ButtonLayout?, gameFrame: Int): Int {
+        if (pad == null || set.faces.isEmpty() || gameFrame !in 4..7) return gameFrame
+        val position = pad.positionOf(FACE_KEYS[gameFrame - 4]) ?: return gameFrame
+        val at = set.faces.indexOf(pad.labelOf(position))
+        return if (at >= 0) 4 + at else gameFrame
     }
 }

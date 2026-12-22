@@ -21,6 +21,8 @@ interface CompanionHost {
     fun moveHubCursor(iconId: Int)
     /** The game's own text for hub game [iconId], or null until it has been read. */
     fun gameText(iconId: Int): GameText?
+    /** The button layout of the pad in use (the last one that sent input, else the first one connected), or null when there is none. */
+    fun padLayout(): io.github.twinportgames.buttons.ButtonLayout?
 }
 
 /**
@@ -37,6 +39,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val orderDebounce = OrderDebounce(3)
     private var mono: IntArray? = null   // the hub's own label per game, kept once read
     private var played: BooleanArray? = null
+    private var pad: io.github.twinportgames.buttons.ButtonLayout? = null
+    private var joyType: Int? = null     // the game's own pad icon set, once read
 
     private val v = CompanionView(context)
     val view: View get() = v
@@ -49,6 +53,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         hub = HubProbe.parse(s.globals, s.presence, s.icons)
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
+        pad = host.padLayout()
+        s.arrays.getOrNull(0)?.takeIf { !it.isNaN() }?.let { joyType = it.toInt() }
         orderDebounce.offer(hub.order?.ids)?.let { ids ->
             // A new sort or filter: the visible set, centred on the hub's own selection in one step (no slide from the old place).
             if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids), hub.cursor) }
@@ -96,7 +102,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(shownGame + hub.base), base = hub.base, randomPressed = randomPressed, die = die))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(shownGame + hub.base), base = hub.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType))
         }
 
         override fun onHit(id: Int) {
