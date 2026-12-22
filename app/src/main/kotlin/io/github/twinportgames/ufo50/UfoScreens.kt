@@ -20,6 +20,7 @@ class CompanionModel(
     val mono: IntArray? = null,         // game id to the label the hub itself draws (myMonoIcon - 1)
     val played: BooleanArray? = null,   // game id to the hub's played flag (dustedOff): lit label and no cobweb
     val text: GameText? = null,         // the game's own text for it, once read
+    val base: Int = 1,                  // the hub's smallest iconID (game id + base = iconID), for the per-cartridge cobweb
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -107,7 +108,7 @@ object UfoScreens {
 
     /** The cartridge turned [spin].angle about its vertical axis: columns sampled nearest, the back plain. */
     fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin) {
-        val front = a.cartridge(0, lit = true, webbed = false)
+        val front = a.cartridge(0, lit = true, web = -1)
         val c = cos(spin.angle.toDouble()); val w = (front.width * abs(c)).roundToInt().coerceAtLeast(1)
         val x0 = NativeFit.LAUNCH_W / 2 - w / 2; val y = 34
         // Scale the cartridge sideways by repainting its columns one pixel wide: nearest sampling keeps the pixels the game's.
@@ -156,6 +157,7 @@ object UfoScreens {
 
     private fun played(m: CompanionModel, id: Int) = m.played?.getOrNull(id) ?: false
     private fun art(m: CompanionModel, id: Int) = m.mono?.getOrNull(id) ?: id
+    private fun web(m: CompanionModel, id: Int) = if (played(m, id)) -1 else Cobweb.frame(id, m.base)
 
     private fun number(n: Int) = "%02d".format(n + 1)
 
@@ -166,7 +168,7 @@ object UfoScreens {
         val t = if (m.hubUp) m.text else null
         header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
-        if (m.hubUp) p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), webbed = !played(m, m.selectedGame)), 14, 34)
+        if (m.hubUp) p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), web = web(m, m.selectedGame)), 14, 34)
         var y = 36
         fun heading(icon: Int, label: String, x: Int, yy: Int) { p.bitmap(a.infoIcons[icon], x, yy); text(p, a.normal, x + 22, yy + 1, label, YELLOW) }
         val desc = t?.description; val hist = t?.history
@@ -220,7 +222,7 @@ object UfoScreens {
             if (x < -ShelfModel.CART_W || x > w) continue
             val id = s.order.idAt(slot)
             val lift = if (id == s.selectedId) 10 else 0
-            p.bitmap(scaled(a.cartridge(art(m, id), lit = played(m, id), webbed = !played(m, id)), SHELF_SCALE), x, plankY - 34 * SHELF_SCALE - lift)
+            p.bitmap(scaled(a.cartridge(art(m, id), lit = played(m, id), web = web(m, id)), SHELF_SCALE), x, plankY - 34 * SHELF_SCALE - lift)
         }
         p.bitmap(a.arrow, 2, plankY - 70)
         p.bitmap(flipped(a.arrow), 302, plankY - 70)

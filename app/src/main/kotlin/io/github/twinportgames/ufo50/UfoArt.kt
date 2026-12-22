@@ -58,7 +58,7 @@ class UfoArt(
     val logo: Bitmap, val libraryBg: Bitmap, val pauseBg: Bitmap, val hand: Bitmap, val arrow: Bitmap,
     val tall: UfoFont, val normal: UfoFont, val plain: UfoFont,
     private val infoBar: Frame, private val corner: Frame, private val edge: Frame,
-    val bodies: List<Bitmap>, private val graphics: List<Frame>, val web: Bitmap,
+    val bodies: List<Bitmap>, private val graphics: List<Frame>, val webs: List<Bitmap>,
     val infoIcons: List<Bitmap>, val joy: List<Bitmap>,
 ) {
     private val panels = HashMap<Long, Bitmap>()
@@ -97,11 +97,13 @@ class UfoArt(
     /** The label bitmap of game [n] (0-based): frame 2n is the lit label, 2n+1 the dark one the hub shows before the game is played. */
     fun label(n: Int, lit: Boolean): Bitmap = labelBitmaps.getOrPut(n * 2 + if (lit) 0 else 1) { graphics[n * 2 + if (lit) 0 else 1].bitmap() }
 
-    /** A cartridge: the purple body with game [n]'s label (30x34), with the hub's cobwebs when [webbed]. */
-    fun cartridge(n: Int, lit: Boolean, webbed: Boolean): Bitmap = carts.getOrPut(n * 4 + (if (lit) 2 else 0) + if (webbed) 1 else 0) {
+    /**
+     * A cartridge: the purple body with label [n] (30x34), with cobweb frame [web] (sIconCobwebFull, 0..5, see [Cobweb]) or none when [web] < 0.
+     */
+    fun cartridge(n: Int, lit: Boolean, web: Int): Bitmap = carts.getOrPut(n * 16 + (if (lit) 8 else 0) + (web + 1)) {
         val out = bodies[1].copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out)
         c.drawBitmap(label(n, lit), 3f, 3f, null)
-        if (webbed) c.drawBitmap(web, 0f, 0f, null)
+        if (web >= 0) c.drawBitmap(webs[web % webs.size], 0f, 0f, null)
         out
     }
 
@@ -147,7 +149,7 @@ class UfoArt(
                 edge = frame(read, BORDER, 1, 16, 16) ?: return null,
                 bodies = (0 until 5).map { bmp(ICON_EMPTY, it, 30, 34) ?: return null },
                 graphics = (0 until GAMES * 2).map { frame(read, ICON_GRAPHICS, it, 24, 24) ?: return null },
-                web = bmp(COBWEB_FULL, 0, 32, 36) ?: return null,
+                webs = (bmp(COBWEB_FULL, 0, 32, 36) ?: return null).let { first -> listOf(first) + (1 until Cobweb.FRAMES).map { bmp(COBWEB_FULL, it, 32, 36) ?: first } },
                 infoIcons = (0 until 14).map { bmp(INFO_ICONS, it, 18, 9) ?: return null },
                 joy = (0 until 14).map { bmp(JOY_ICONS, it, 16, 8) ?: return null },
             )

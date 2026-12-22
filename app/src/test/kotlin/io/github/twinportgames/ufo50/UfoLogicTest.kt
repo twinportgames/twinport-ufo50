@@ -376,3 +376,14 @@ class PauseLayoutTest {
         assertTrue("FPS COUNTER: OFF".length * 8 + 2 * 24 <= L.X1 - L.X0)
     }
 }
+
+class CobwebTest {
+    @org.junit.Test fun eachCartridgeWearsTheHubsOwnCobwebFrameIconIdModSix() {
+        // On the Duo hub (iconIDs from 1): Bug Hunter (game 1, iconID 2) has its web bottom-left, Ninpek (game 2, iconID 3) top-right.
+        assertEquals(2, Cobweb.frame(1, base = 1))
+        assertEquals(3, Cobweb.frame(2, base = 1))
+        assertEquals(0, Cobweb.frame(5, base = 1))
+        assertEquals(5, Cobweb.frame(5, base = 0))
+        assertEquals(setOf(0, 1, 2, 3, 4, 5), (0 until 50).map { Cobweb.frame(it, 1) }.toSet())
+    }
+}

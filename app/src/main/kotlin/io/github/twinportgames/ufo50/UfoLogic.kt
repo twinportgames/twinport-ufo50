@@ -27,6 +27,13 @@ object TabStrip {
     }
 }
 
+/** Which of the hub's six cobwebs (sIconCobwebFull) an unplayed cartridge wears: oIcon's Draw uses frame `iconID mod 6`. */
+object Cobweb {
+    const val FRAMES = 6
+    /** Frame for game [gameId] (0-based) when the hub's iconIDs start at [base]. */
+    fun frame(gameId: Int, base: Int): Int = Math.floorMod(gameId + base, FRAMES)
+}
+
 /** Where the header bars sit with the FPS counter off and on (ADR 0012: two layouts). Widths in canvas pixels, left to right. */
 object HeaderLayout {
     /** Title, year, then the FPS segment when [fps] is on. */
