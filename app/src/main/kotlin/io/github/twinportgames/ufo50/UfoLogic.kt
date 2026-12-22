@@ -30,7 +30,10 @@ object TabStrip {
 /** Where the header bars sit with the FPS counter off and on (ADR 0012: two layouts). Widths in canvas pixels, left to right. */
 object HeaderLayout {
     /** Title, year, then the FPS segment when [fps] is on. */
-    fun widths(fps: Boolean): List<Int> = if (fps) listOf(184, 68, 60) else listOf(236, 76)
+    fun widths(fps: Boolean): List<Int> = if (fps) listOf(312 - 68 - FPS_W, 68, FPS_W) else listOf(236, 76)
+    /** Text in a segment starts [PAD] pixels in; the FPS segment leaves the same [PAD] after "60 FPS" (8-pixel glyphs). */
+    const val PAD = 10
+    const val FPS_W = PAD + 6 * 8 + PAD
     fun xs(fps: Boolean): List<Int> { var x = 4; return widths(fps).map { w -> x.also { x += w } } }
 }
 

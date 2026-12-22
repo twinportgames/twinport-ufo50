@@ -29,8 +29,6 @@ import android.window.OnBackInvokedDispatcher
 import androidx.drawerlayout.widget.DrawerLayout
 import io.github.twinportgames.core.CompanionPresentation
 import io.github.twinportgames.core.MenuModel
-import io.github.twinportgames.core.PixelMenuView
-import io.github.twinportgames.core.PixelStyle
 import io.github.twinportgames.ufo50.data.InstallVerifier
 import io.github.twinportgames.ufo50.engine.GamepadRouter
 import io.github.twinportgames.ufo50.engine.RunnerHost
@@ -56,7 +54,9 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private val handler = Handler(Looper.getMainLooper())
 
     private val menuModel = MenuModel(4)
-    private lateinit var menu: PixelMenuView
+    private lateinit var menu: UfoPauseMenuView
+    /** Keys pressed while the menu was open: their releases never reach the game, even after the menu closes. */
+    private val menuHeld = HashSet<Int>()
     private var menuOpen = false
     private var menuPage = Page.MAIN
     private var lastBackAt = 0L
@@ -124,7 +124,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         frame.addView(surface, FrameLayout.LayoutParams(-1, -1))
         surfaceHolder = frame
 
-        menu = PixelMenuView(this, menuModel, ::chooseMenu).also { it.visibility = View.GONE; it.applyStyle(PixelStyle.monochrome(resources.displayMetrics.density)) }
+        menu = UfoPauseMenuView(this, menuModel, ::chooseMenu).also { it.visibility = View.GONE }
         frame.addView(menu, FrameLayout.LayoutParams(-1, -1))
 
         val dl = DrawerLayout(this)
@@ -198,6 +198,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         if (menuOpen) return menuKey(e)
+        if (e.action == KeyEvent.ACTION_UP && menuHeld.remove(e.keyCode)) return true
         // ADR 0015: every controller button goes to the game, Select included. Only the Android Back button opens our menu.
         if (router?.handleKeyEvent(e) == true) return true
         return super.dispatchKeyEvent(e)
@@ -267,7 +268,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     /** A and Enter choose, B closes (or goes back a page), D-pad moves. */
     private fun menuKey(e: KeyEvent): Boolean {
-        if (e.action != KeyEvent.ACTION_DOWN) return true
+        if (e.action != KeyEvent.ACTION_DOWN) { menuHeld.remove(e.keyCode); return true }
+        menuHeld.add(e.keyCode)
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> moveMenu(-1)
             KeyEvent.KEYCODE_DPAD_DOWN -> moveMenu(1)

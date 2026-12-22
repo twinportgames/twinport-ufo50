@@ -53,7 +53,7 @@ object UfoScreens {
 
     /** One segment of the library's info bar with text in the game's plain font (the FPS counter and the title bar use it). */
     fun infoSegment(p: Pen, a: UfoArt, x: Int, y: Int, w: Int, s: String, color: Int? = null) {
-        p.bitmap(a.infoSegment(w), x, y); text(p, a.plain, x + 10, y + 5, s, color)
+        p.bitmap(a.infoSegment(w), x, y); text(p, a.plain, x + HeaderLayout.PAD, y + 5, s, color)
     }
 
     fun wrap(text: String, maxChars: Int): List<String> {
@@ -182,7 +182,7 @@ object UfoScreens {
 
     private fun controls(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         pauseBg(p, a, w, h)
-        if (m.fps != null) { panel(p, a, 8, 8, 240, 32); textCenter(p, a.normal, 124, 16, "GAME CONTROLS"); infoSegment(p, a, 248, 12, 64, "${m.fps} FPS", YELLOW) }
+        if (m.fps != null) { panel(p, a, 8, 8, 236, 32); textCenter(p, a.normal, 122, 16, "GAME CONTROLS"); infoSegment(p, a, 312 - HeaderLayout.FPS_W, 12, HeaderLayout.FPS_W, "${m.fps} FPS", YELLOW) }
         else { panel(p, a, 56, 8, 264, 32); textCenter(p, a.normal, 160, 16, "GAME CONTROLS") }
         panel(p, a, 8, 40, 312, 218)
         val lines = if (m.hubUp) m.text?.controls.orEmpty() else emptyList()
@@ -233,6 +233,44 @@ object UfoScreens {
     private val scaledCache = HashMap<Long, android.graphics.Bitmap>()
     private fun scaled(b: android.graphics.Bitmap, k: Int) = scaledCache.getOrPut(System.identityHashCode(b).toLong() shl 8 or k.toLong()) {
         android.graphics.Bitmap.createScaledBitmap(b, b.width * k, b.height * k, false) // no filtering: nearest pixels
+    }
+
+    /** Geometry of the in-app pause menu on the main screen's 384x216 canvas: a centred panel, one row per item. Shared by drawing and tests. */
+    object PauseLayout {
+        const val X0 = 72; const val X1 = 311; const val TITLE_Y = 34; const val ROW0 = 66; const val ROW_H = 24
+        fun rowY(i: Int) = ROW0 + i * ROW_H
+        fun panelBottom(n: Int) = rowY(n) + 8
+    }
+
+    /**
+     * The in-app pause menu in the game's own pause look (ADR 0012, user 2026-12-22 "pixel style first"): the star background, the game's
+     * panel, the title in the tall font, items in the default font, the selected row on a grey bar in yellow with an arrow.
+     */
+    fun pauseMenu(p: Pen, a: UfoArt, title: String, items: List<String>, selected: Int) {
+        pauseBg(p, a, NativeFit.MAIN_W, NativeFit.MAIN_H)
+        val L = PauseLayout
+        panel(p, a, L.X0, 16, L.X1, L.panelBottom(items.size))
+        textCenter(p, a.tall, (L.X0 + L.X1) / 2, L.TITLE_Y - 8, title)
+        items.forEachIndexed { i, t ->
+            val y = L.rowY(i)
+            if (i == selected) { p.rect(L.X0 + 8, y - 6, L.X1 - 8, y + 13, 0xFF6E6E6E.toInt()); p.bitmap(flipped(a.arrow), L.X0 + 12, y - 4) }
+            textCenter(p, a.normal, (L.X0 + L.X1) / 2, y, t, if (i == selected) YELLOW else null)
+            p.hit(L.X0, y - 6, L.X1, y + 13, UfoLayout.ID_ITEM + i)
+        }
+    }
+
+    /** The same menu before the game's art is read: our own font and panel, same layout. */
+    fun ownPauseMenu(p: Pen, title: String, items: List<String>, selected: Int) {
+        ownBg(p, NativeFit.MAIN_W, NativeFit.MAIN_H)
+        val L = PauseLayout
+        ownPanel(p, L.X0, 16, L.X1, L.panelBottom(items.size))
+        p.ownCenter((L.X0 + L.X1) / 2, L.TITLE_Y - 4, title, YELLOW, bold = true)
+        items.forEachIndexed { i, t ->
+            val y = L.rowY(i)
+            if (i == selected) p.rect(L.X0 + 8, y - 6, L.X1 - 8, y + 13, WHITE)
+            p.ownCenter((L.X0 + L.X1) / 2, y + 1, t, if (i == selected) K else WHITE, bold = true)
+            p.hit(L.X0, y - 6, L.X1, y + 13, UfoLayout.ID_ITEM + i)
+        }
     }
 
     private val flips = HashMap<Int, android.graphics.Bitmap>()

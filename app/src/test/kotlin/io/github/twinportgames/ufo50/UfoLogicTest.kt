@@ -26,6 +26,9 @@ class TabStripTest {
     @Test fun headerLayoutsFillTheWidthWithAndWithoutFps() {
         assertEquals(312, HeaderLayout.widths(false).sum()); assertEquals(312, HeaderLayout.widths(true).sum())
         assertEquals(3, HeaderLayout.xs(true).size); assertEquals(2, HeaderLayout.xs(false).size)
+        // "60 FPS" keeps the same margin on the right as on the left, and ends where the year-only layout ends (x 316).
+        assertTrue(HeaderLayout.PAD + "60 FPS".length * 8 + HeaderLayout.PAD <= HeaderLayout.FPS_W)
+        assertEquals(316, HeaderLayout.xs(true)[2] + HeaderLayout.widths(true)[2])
     }
 }
 
