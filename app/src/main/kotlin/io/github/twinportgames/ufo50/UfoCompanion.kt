@@ -54,7 +54,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids), hub.cursor) }
         }
         val c = hub.cursor
-        if (hub.up && c != null) { shelf.followCursor(c); shownGame = c }
+        if (hub.up && c != null) { shelf.followCursor(c); shelf.shown(c)?.let { shownGame = it } }
         v.invalidate(); v.kick()
     }
 

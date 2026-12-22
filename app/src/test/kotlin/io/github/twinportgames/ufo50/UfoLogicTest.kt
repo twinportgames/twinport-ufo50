@@ -347,6 +347,16 @@ class FilterMirrorTest {
         assertEquals(4, shelf.selectedId); assertEquals(1f, shelf.pos)
     }
 
+    @org.junit.Test fun textFollowsTheShelfWhenTheFilterHidesTheHubCursor() {
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        assertEquals(0, shelf.shown(0))
+        shelf.setOrder(HubOrder(listOf(1, 4, 9)), prefer = 0) // Barbuta (0) filtered out, the hub cursor still on it
+        assertEquals(1, shelf.shown(0)) // name, number and INFO all show the shelf's centred game, never "02 BARBUTA"
+        assertEquals(4, shelf.shown(4))
+        shelf.setOrder(HubOrder(emptyList()), prefer = 0)
+        assertNull(shelf.shown(0))
+    }
+
     @org.junit.Test fun aFilterChangeIsAdoptedOnlyOnceStable() {
         val d = OrderDebounce(3)
         val all = (0 until 50).toList(); val some = listOf(1, 4, 9)

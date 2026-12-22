@@ -102,6 +102,12 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
 
     val empty get() = order.size == 0
 
+    /**
+     * The game the companion's header, name and INFO show: the hub's [cursor] when the shelf shows it, else the shelf's own selection
+     * (a filter can hide the game the hub's cursor still points at), or null on an empty shelf.
+     */
+    fun shown(cursor: Int?): Int? = if (cursor != null && order.cursorFor(cursor) >= 0) cursor else selectedId.takeIf { it >= 0 }
+
     /** The game's own cursor moved (controller on the top screen): follow it. */
     fun followCursor(gameId: Int) {
         if (order.cursorFor(gameId) < 0 || gameId == selectedId) return
