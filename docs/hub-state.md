@@ -12,6 +12,8 @@ Read from the disassembly of the pinned build's `data.win` (object `oLibrary`, t
 | Controls lines | `global.TEXT_LIBRARY`, fields `info_controls_N_n` (n = 1..12); the game's `scrStringManual` sends `game_` and `hint_` keys to TEXT_META and the rest to TEXT_LIBRARY. Tokens `[U: [D: [L: [R:` (D-pad), `[1:`..`[4:` (buttons), `[S:`/`[E:` (start) are drawn from `sJoyIconsGeneric` (frames 0-3 D-pad, 4-7 buttons, 13 start), default bindings | CONTROLS tab |
 | Played look | `oIcon.dustedOff` (a GameMaker bool, patch 0029 reads it) and `oIcon.myMonoIcon` (1-based label) | shelf and INFO cartridges |
 
-The hub is up only while `oLibrary` exists and its 50 `oIcon`s are readable: the game's title and profile screens run inside `oLibrary` with the icons gone. Not mirrored: the hub's filters (MULTIPLAYER and others hide cartridges; the shelf still shows all 50).
+The hub is up only while `oLibrary` exists and its 50 `oIcon`s are readable: the game's title and profile screens run inside `oLibrary` with the icons gone. Filters are mirrored: a filter sets `excluded` on the icons it hides (they move to the end of the grid and draw as empty tiles but stay `visible`), so the shelf shows only icons with `excluded` false, in grid order, centred on `global.selGame` when the set changes (after OrderDebounce). When the filter hides the game under the hub's cursor, the header, name and INFO show the shelf's centred game. An empty result is an empty shelf.
+
+Cobwebs: an unplayed icon (`dustedOff` false) draws `sIconCobwebFull` frame `iconID mod 6` over its body (oIcon Draw), so each cartridge has its own web; the companion uses the same frame.
 
 The shelf writes only `selGame`. The game's own step code moves `selCart` and the highlight; nothing here presses a button.
