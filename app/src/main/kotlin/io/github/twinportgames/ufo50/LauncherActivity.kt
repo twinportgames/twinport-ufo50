@@ -7,6 +7,7 @@ import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -103,7 +104,7 @@ class LauncherActivity : Activity() {
             fileLines = listOf("${manifest.files.size} FILES", "$mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL"}")
             UfoArtStore.ensure(File(manifest.dir, "data.win").path) { ui.post { redraw() } }
         } else { fileLine = null; UfoArtStore.reset() }
-        if (selected >= items().size) selected = 0
+        if (selected >= items().size) selected = LauncherNav.first(items().size).coerceAtLeast(0)
         redraw()
     }
 
@@ -157,11 +158,29 @@ class LauncherActivity : Activity() {
     private fun showMessage(text: List<String>, ok: Boolean) { message = text; messageOk = ok; redraw() }
     private fun setStatus(text: String, ok: Boolean = !busy) = showMessage(text.split('\n'), ok)
 
+    /** One step up or down the list (D-pad, hat and left stick all come here); the list wraps. */
+    private fun step(dir: Nav) {
+        if (message != null) return
+        val next = LauncherNav.neighbour(items().size, selected, dir)
+        if (next != selected) { selected = next; redraw() }
+    }
+
+    private val stick = LauncherNav.Stepper()
+
+    /** The hat and the left stick step through the list like the D-pad keys; the companion cover still sees every event. */
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        cover.trackMotion(ev)
+        if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            stick.feed(ev.getAxisValue(MotionEvent.AXIS_HAT_Y), ev.getAxisValue(MotionEvent.AXIS_Y))?.let(::step)
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     override fun onKeyDown(keyCode: Int, e: KeyEvent): Boolean {
-        val n = items().size
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> if (message == null && n > 0) { selected = (selected + n - 1) % n; redraw() }
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (message == null && n > 0) { selected = (selected + 1) % n; redraw() }
+            KeyEvent.KEYCODE_DPAD_UP -> step(Nav.UP)
+            KeyEvent.KEYCODE_DPAD_DOWN -> step(Nav.DOWN)
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> if (e.repeatCount == 0) choose(selected)
             KeyEvent.KEYCODE_BUTTON_B -> if (e.repeatCount == 0) back()
             KeyEvent.KEYCODE_BACK -> { if (message != null || (mode == Mode.READY && page != Page.MAIN)) { back(); return true } }
@@ -177,7 +196,8 @@ class LauncherActivity : Activity() {
             val msg = message
             val ok = if (msg != null && messageOk) "OK" else null
             val art = UfoArtStore.art
-            if (mode == Mode.READY && art != null) {
+            // The game's own logo only once imported and read; before that the app's text title (UfoScreens.ownMenu).
+            if (art != null && LauncherTitle.logoFor(mode == Mode.READY, art.logo) != null) {
                 UfoScreens.launcher(p, art, UfoScreens.Menu(items(), selected), msg, ok, version, fileLines)
                 return
             }

@@ -22,6 +22,10 @@ Controller goes to the game as a real gamepad (ADR 0014). Android Back opens the
 
 `scripts/build.sh` (runs the unit tests, then `assembleDebug`). Needs the Twinport toolchains directory (JDK 17, Android SDK, NDK 27.2).
 
+## Duo checks
+
+- Duo check: the launcher's left stick (and the D-pad) moves up and down every list (MAIN, IMPORT, SETTINGS and the first-run list), wrapping at the ends, one step per push with no repeat while held; left and right do nothing; A chooses, B goes back; the first item is focused when a page opens. After import the game's own logo (`sUFO50`) shows on the MAIN page; before import the app's text title. The companion screen stays touch only (ADR 0015): the stick does not move anything there.
+
 ## Runner faults and the negative-index safety net
 
 - A failed requirement in the runner logs the game code that was running before it stops: code entry, self object and instance, the event's object, the bytecode offset and up to eight callers (`logs/latest.log`, tag `Requirement failed` followed by `in gml_...` / `called from ...`).
