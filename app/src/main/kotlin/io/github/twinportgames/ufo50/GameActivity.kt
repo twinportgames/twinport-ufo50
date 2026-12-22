@@ -3,7 +3,6 @@ package io.github.twinportgames.ufo50
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Bundle
@@ -11,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -27,7 +25,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.drawerlayout.widget.DrawerLayout
-import io.github.twinportgames.core.CompanionPresentation
+import io.github.twinportgames.companionfocus.CompanionHost as CompanionCover
 import io.github.twinportgames.core.MenuModel
 import io.github.twinportgames.ufo50.data.InstallVerifier
 import io.github.twinportgames.ufo50.engine.GamepadRouter
@@ -42,11 +40,14 @@ import java.io.File
 class GameActivity : Activity(), RunnerHost.Listener {
     private lateinit var paths: AppPaths
     private lateinit var settings: Settings
-    private lateinit var dm: DisplayManager
     private var runner: RunnerHost? = null
     private var router: GamepadRouter? = null
     private var companion: UfoCompanion? = null
-    private var presentation: CompanionPresentation? = null
+    /** The companion window on the second display and the focus guard (twinport-companion-focus). */
+    private var cover: CompanionCover? = null
+    private lateinit var inputLog: InputLog
+    private var started = false
+    private var keysLogged = 0
     private var drawer: DrawerLayout? = null
     private var drawerHost: FrameLayout? = null
     private var surfaceHolder: FrameLayout? = null
@@ -64,12 +65,6 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private val backCallback = OnBackInvokedCallback { handleBack() }
 
     private enum class Page { MAIN, SETTINGS }
-
-    private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = refreshCompanionTarget()
-        override fun onDisplayRemoved(displayId: Int) = refreshCompanionTarget()
-        override fun onDisplayChanged(displayId: Int) {}
-    }
 
     private val poller = object : Runnable {
         override fun run() {
@@ -94,6 +89,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         paths = AppPaths(this)
+        inputLog = InputLog(this)
         settings = Settings(SharedPrefsStore(this))
         val manifest = paths.readManifest()
         val problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: listOf("no game data imported")
@@ -108,8 +104,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
             listener = this,
         )
         runner = r
-        router = GamepadRouter(r)
-        dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        router = GamepadRouter(r, inputLog::line)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val surface = SurfaceView(this)
@@ -141,8 +136,12 @@ class GameActivity : Activity(), RunnerHost.Listener {
         }
 
         (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(router!!.listener, handler)
-        dm.registerDisplayListener(displayListener, handler)
-        refreshCompanionTarget()
+        cover = CompanionCover(
+            this,
+            content = { p -> UfoCompanion(p.context, host(true)).also { companion = it }.view },
+            onChanged = ::onCompanionChanged,
+            log = inputLog::line,
+        )
         router!!.refresh()
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
     }
@@ -153,24 +152,19 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     // ---- companion screen ----
 
-    private fun refreshCompanionTarget() {
-        val display: Display? = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
-        val current = presentation?.display
-        if (display != null && current?.displayId == display.displayId) return
-        presentation?.dismiss(); presentation = null
+    /**
+     * The companion window came up on the second display (dual-screen mode: the drawer is locked away) or is not up (single-screen
+     * mode: the companion lives in the drawer). Called by the cover whenever that changes, also when the activity stops.
+     */
+    private fun onCompanionChanged(dual: Boolean) {
         drawerHost?.removeAllViews()
-        if (display != null) {
-            drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-            presentation = CompanionPresentation(this, display).also {
-                val c = UfoCompanion(it.context, host(true)); companion = c
-                it.setContentView(c.view); it.show()
-            }
-        } else {
-            drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
-            val c = UfoCompanion(this, host(false)); companion = c
-            drawerHost?.addView(c.view, ViewGroup.LayoutParams(-1, -1))
-            addDrawerTab()
-        }
+        surfaceHolder?.let { f -> f.findViewWithTag<View>("tab")?.let { f.removeView(it) } }
+        if (dual) { drawer?.closeDrawers(); drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED); return }
+        if (!started) return // stopped: nothing is shown anywhere until the next start
+        drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
+        val c = UfoCompanion(this, host(false)); companion = c
+        drawerHost?.addView(c.view, ViewGroup.LayoutParams(-1, -1))
+        addDrawerTab()
     }
 
     /** A small tab on the game view opens the drawer in single-screen mode. */
@@ -187,8 +181,18 @@ class GameActivity : Activity(), RunnerHost.Listener {
     /** Any focus change releases every held button so none stays stuck in the game (ADR 0015). */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        inputLog.line("game window focus=$hasFocus")
+        cover?.onWindowFocusChanged(hasFocus) // sends key-ups for held keys, and checks whether the controller went to the other display
         router?.releaseAll()
         if (hasFocus && !menuOpen) router?.refresh()
+    }
+
+    /** No longer the top resumed activity while resumed: another display has the controller. The cover takes it back. */
+    override fun onTopResumedActivityChanged(isTop: Boolean) {
+        super.onTopResumedActivityChanged(isTop)
+        inputLog.line("game top resumed=$isTop")
+        cover?.onTopResumedActivityChanged(isTop)
+        if (!isTop) router?.releaseAll()
     }
 
     // ---- input ----
@@ -196,6 +200,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private fun isPhysicalPad(e: KeyEvent) = e.deviceId >= 0 && e.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        cover?.trackKey(e)
+        if (keysLogged < 6 && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { keysLogged++; inputLog.line("game key ${e.keyCode} device ${e.deviceId} source ${e.source.toString(16)} menu=$menuOpen") }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         if (menuOpen) return menuKey(e)
         if (e.action == KeyEvent.ACTION_UP && menuHeld.remove(e.keyCode)) return true
@@ -205,6 +211,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        cover?.trackMotion(ev)
         if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
             if (menuOpen) {
                 val y = ev.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_Y) else it }
@@ -302,27 +309,32 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     // ---- lifecycle ----
 
+    override fun onStart() { super.onStart(); started = true; inputLog.line("game start"); cover?.onStart() }
+
     override fun onPause() {
         super.onPause()
+        cover?.onPause()
         runner?.paused = true
         router?.releaseAll()
     }
 
     override fun onResume() {
         super.onResume()
+        keysLogged = 0
+        cover?.onResume()
         router?.refresh()
         runner?.paused = menuOpen
         handler.removeCallbacks(poller); handler.post(poller)
     }
 
-    override fun onStop() { super.onStop(); handler.removeCallbacks(poller) }
+    /** Stopped (Home, Recents, another app): the companion window leaves the second display, so nothing of ours covers it. */
+    override fun onStop() { super.onStop(); started = false; cover?.onStop(); handler.removeCallbacks(poller) }
 
     override fun onDestroy() {
         handler.removeCallbacks(poller)
-        if (::dm.isInitialized) dm.unregisterDisplayListener(displayListener)
         router?.let { (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(it.listener) }
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
-        presentation?.dismiss()
+        cover?.onFinish()
         runner?.shutdownAsync() // stops the runner off the UI thread; a later Play waits for it
         super.onDestroy()
     }

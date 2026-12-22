@@ -4,15 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
-import io.github.twinportgames.core.CompanionPresentation
+import io.github.twinportgames.companionfocus.CompanionHost as CompanionCover
 import io.github.twinportgames.ufo50.data.DirSource
 import io.github.twinportgames.ufo50.data.GameFiles
 import io.github.twinportgames.ufo50.data.ImportException
@@ -35,7 +33,9 @@ class LauncherActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var main: LauncherView
     private var companionView: LauncherCompanionView? = null
-    private var presentation: CompanionPresentation? = null
+    /** The launcher's own window on the second display and the focus guard (twinport-companion-focus): the bottom screen is ours while the launcher is in front. */
+    private lateinit var cover: CompanionCover
+    private lateinit var inputLog: InputLog
 
     private enum class Mode { FIRST, DAMAGED, READY }
     private enum class Page { MAIN, IMPORT, SETTINGS }
@@ -67,6 +67,13 @@ class LauncherActivity : Activity() {
             it.hide(android.view.WindowInsets.Type.systemBars())
             it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        inputLog = InputLog(this)
+        cover = CompanionCover(
+            this,
+            content = { p -> LauncherCompanionView(p.context).also { companionView = it } },
+            onChanged = { showing -> if (!showing) companionView = null },
+            log = inputLog::line,
+        )
         refresh()
         // Only the first intent of this process: an activity recreated later must not replay the debug extras.
         if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
@@ -74,10 +81,14 @@ class LauncherActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
 
-    /** The companion window goes away whenever the launcher is not in front, so it never stacks with the game's own. */
-    override fun onPause() { super.onPause(); presentation?.dismiss(); presentation = null; companionView = null }
-
-    override fun onResume() { super.onResume(); showCompanion(); refresh() }
+    // The companion window is up from start to stop (not after Home), and the game's takes over from it without a gap when Play starts.
+    override fun onStart() { super.onStart(); inputLog.line("launcher start"); cover.onStart() }
+    override fun onResume() { super.onResume(); cover.onResume(); refresh() }
+    override fun onPause() { super.onPause(); cover.onPause() }
+    override fun onStop() { super.onStop(); cover.onStop() }
+    override fun onDestroy() { cover.onFinish(); super.onDestroy() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); inputLog.line("launcher window focus=$hasFocus"); cover.onWindowFocusChanged(hasFocus) }
+    override fun onTopResumedActivityChanged(isTop: Boolean) { super.onTopResumedActivityChanged(isTop); inputLog.line("launcher top resumed=$isTop"); cover.onTopResumedActivityChanged(isTop) }
 
     // ---- state ----
 
@@ -231,16 +242,6 @@ class LauncherActivity : Activity() {
             invalidate(); kick(); return true
         }
         private var dragging = false
-    }
-
-    private fun showCompanion() {
-        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val display: Display = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY } ?: return
-        presentation?.dismiss()
-        presentation = CompanionPresentation(this, display).also {
-            val v = LauncherCompanionView(it.context); companionView = v
-            it.setContentView(v); it.show()
-        }
     }
 
     // ---- import ----

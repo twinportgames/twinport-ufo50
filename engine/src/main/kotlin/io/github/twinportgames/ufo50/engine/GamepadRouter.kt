@@ -12,10 +12,10 @@ import android.view.MotionEvent
 // the sticks, the D-pad as hat axes (the Duo's only D-pad signal) and analog triggers. Events go through [sink], which
 // must be thread-safe (the render thread applies them between beginFrame and stepAndDraw).
 //
-// Android device ids are arbitrary, so each controller gets the lowest free slot. All methods run on the main thread.
-class GamepadRouter(private val sink: GamepadSink) {
-    private val deviceToSlot = HashMap<Int, Int>()
-    private val slotInUse = BooleanArray(MAX_GAMEPADS)
+// Android device ids are arbitrary and not stable (the Duo's Controller-style tile re-creates the pad under a new id), so each
+// controller gets the lowest free slot and keeps it by descriptor ([PadSlots]). All methods run on the main thread.
+class GamepadRouter(private val sink: GamepadSink, private val log: (String) -> Unit = {}) {
+    private val slots = PadSlots(MAX_GAMEPADS)
     private val padStates = arrayOfNulls<PadState>(MAX_GAMEPADS)
 
     val listener = object : InputManager.InputDeviceListener {
@@ -33,41 +33,41 @@ class GamepadRouter(private val sink: GamepadSink) {
     }
 
     /** The lowest slot with a physical controller, or -1. */
-    val primarySlot: Int get() = deviceToSlot.values.minOrNull() ?: -1
+    val primarySlot: Int get() = slots.primary
 
     fun refresh() {
         for (id in InputDevice.getDeviceIds()) {
             val device = InputDevice.getDevice(id) ?: continue
-            if (isGameController(device)) ensureSlot(id, device)
+            if (isGameController(device)) ensureSlot(id, device, true)
         }
     }
 
     fun onDeviceAdded(deviceId: Int) {
         val device = InputDevice.getDevice(deviceId) ?: return
-        if (isGameController(device)) ensureSlot(deviceId, device)
+        if (isGameController(device)) ensureSlot(deviceId, device, true)
     }
 
     fun onDeviceRemoved(deviceId: Int) {
-        val slot = deviceToSlot.remove(deviceId) ?: return
-        slotInUse[slot] = false
+        val slot = slots.remove(deviceId)
+        log("pad removed: device $deviceId slot $slot")
+        if (slot < 0) return // never a pad of ours, or a newer id of the same pad already holds its slot
         padStates[slot] = null
         sink.gamepadDisconnected(slot)
     }
 
     /** Drops every controller so no button is left stuck down (activity paused). */
     fun releaseAll() {
-        for (slot in deviceToSlot.values) sink.gamepadDisconnected(slot)
-        deviceToSlot.clear()
-        slotInUse.fill(false)
+        for (slot in slots.clear()) sink.gamepadDisconnected(slot)
         padStates.fill(null)
     }
 
     /** True when the key belongs to a physical controller and was forwarded to the game. Unmapped keys (BACK) return false. */
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        val slot = ensureSlot(event.deviceId, event.device)
-        if (slot < 0) return false
         val button = keyCodeToButton(event.keyCode)
         if (button < 0) return false
+        val device = event.device
+        val slot = ensureSlot(event.deviceId, device, PadSlots.isPadKey(event.deviceId, device?.sources, event.source, event.keyCode))
+        if (slot < 0) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) sink.gamepadButton(slot, button, true)
             KeyEvent.ACTION_UP -> sink.gamepadButton(slot, button, false)
@@ -79,7 +79,7 @@ class GamepadRouter(private val sink: GamepadSink) {
     fun handleMotionEvent(event: MotionEvent): Boolean {
         if (event.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK) return false
         if (event.action != MotionEvent.ACTION_MOVE) return false
-        val slot = ensureSlot(event.deviceId, event.device)
+        val slot = ensureSlot(event.deviceId, event.device, event.deviceId >= 0) // the event itself is joystick-class
         if (slot < 0) return false
         val state = padStates[slot] ?: return false
         sendAxis(slot, state, AXIS_LH, event.getAxisValue(MotionEvent.AXIS_X))
@@ -94,16 +94,21 @@ class GamepadRouter(private val sink: GamepadSink) {
         return true
     }
 
-    private fun ensureSlot(deviceId: Int, device: InputDevice?): Int {
-        deviceToSlot[deviceId]?.let { return it }
-        if (device == null || !isGameController(device)) return -1
-        val slot = slotInUse.indexOfFirst { !it }
-        if (slot < 0) return -1
-        slotInUse[slot] = true
-        padStates[slot] = PadState()
-        deviceToSlot[deviceId] = slot
-        sink.gamepadConnected(slot, device.name)
-        return slot
+    /**
+     * The slot of [deviceId], giving it one when [isPad]. [device] may be null (a device re-created a moment ago that this process
+     * has not been told about yet): its events still play, under a generic name.
+     */
+    private fun ensureSlot(deviceId: Int, device: InputDevice?, isPad: Boolean): Int {
+        val known = slots.slotOf(deviceId)
+        if (known >= 0) return known
+        if (!isPad) return -1
+        val a = slots.assign(deviceId, device?.descriptor)
+        if (a.slot < 0) return -1
+        log("pad ${a.kind}: device $deviceId slot ${a.slot} name=${device?.name} vid=${device?.vendorId?.toString(16)} pid=${device?.productId?.toString(16)} sources=${device?.sources?.toString(16)}")
+        if (a.kind == PadSlots.Kind.ADOPTED) sink.gamepadDisconnected(a.slot) // the old id's held buttons go; same frame, so the game sees no unplug
+        padStates[a.slot] = PadState()
+        sink.gamepadConnected(a.slot, device?.name)
+        return a.slot
     }
 
     private fun sendAxis(slot: Int, state: PadState, axis: Int, value: Float) {
@@ -145,11 +150,7 @@ class GamepadRouter(private val sink: GamepadSink) {
         private const val AXIS_RH = 2
         private const val AXIS_RV = 3
 
-        fun isGameController(device: InputDevice): Boolean {
-            val sources = device.sources
-            return (sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD) ||
-                (sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
-        }
+        fun isGameController(device: InputDevice): Boolean = PadSlots.isPadSources(device.sources)
 
         private fun signOf(value: Float): Int = when {
             value > HAT_THRESHOLD -> 1
