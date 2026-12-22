@@ -76,12 +76,25 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(shownGame + hub.base), base = hub.base))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(shownGame + hub.base), base = hub.base, randomPressed = randomPressed, die = die))
         }
 
         override fun onHit(id: Int) {
             if (id in UfoLayout.ID_TAB until UfoLayout.ID_TAB + Tab.values().size) { tab = Tab.values()[id - UfoLayout.ID_TAB]; invalidate(); kick() }
+            if (id == UfoLayout.ID_RANDOM && tab == Tab.SHELF && hub.up) rollRandom()
         }
+
+        /** RANDOM: another cartridge the filter shows, never the current one, sent to the hub exactly like a shelf tap. */
+        private fun rollRandom() {
+            val pick = RandomPick.other(shelf.order.ids, shelf.selectedId) ?: return
+            if (shelf.selectGame(pick) !is ShelfModel.Result.Select) return
+            shownGame = pick; die = die % 6 + 1; randomPressed = true
+            host.moveHubCursor(hub.toGameValue(pick))
+            postDelayed({ randomPressed = false; invalidate() }, 180)
+            invalidate(); kick()
+        }
+        private var randomPressed = false
+        private var die = 3
 
         /** The shelf's gestures: a swipe flings, a tap selects, an edge tap steps one (never a tap after a swipe, see [ShelfModel]). */
         private var shelfTouch = false
@@ -89,7 +102,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
             if (action == MotionEvent.ACTION_DOWN) {
                 // Only a touch that starts on the shelf (not on a tab, not on the header) belongs to it.
-                shelfTouch = tab == Tab.SHELF && TabStrip.hit(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP
+                shelfTouch = tab == Tab.SHELF && TabStrip.hit(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP && !RandomButton.contains(x, y)
                 if (!shelfTouch) return false
                 shelf.down(x, tMs)
             } else {

@@ -224,7 +224,8 @@ class LauncherActivity : Activity() {
             when (action) {
                 MotionEvent.ACTION_DOWN -> { if (x !in 30..130 || y !in 20..95) return false; dragging = true; spin.down(x, tMs) }
                 MotionEvent.ACTION_MOVE -> if (dragging) spin.move(x, tMs) else return false
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; spin.up(tMs) } else return false
+                MotionEvent.ACTION_UP -> if (dragging) { dragging = false; spin.up(tMs) /* a tap rolls a new label */ } else return false
+                MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; spin.up(tMs + CartridgeSpin.TAP_MS + 1) /* never a tap */ } else return false
                 else -> return false
             }
             invalidate(); kick(); return true

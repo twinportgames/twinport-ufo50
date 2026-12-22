@@ -2,6 +2,9 @@ package io.github.twinportgames.ufo50
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -24,6 +27,47 @@ object TabStrip {
     fun hit(x: Int, y: Int): Tab? {
         if (y < Y0 || y > Y1) return null
         return Tab.values().firstOrNull { x in x0(it.ordinal)..x1(it.ordinal) }
+    }
+}
+
+/** The shelf's RANDOM button on the 320x240 companion canvas: right of the name, above the tabs (user-approved mock, 2026-12-22). */
+object RandomButton {
+    const val X = 238; const val Y = 180; const val W = 78; const val H = 17
+    fun contains(x: Int, y: Int) = x in X until X + W && y in Y until Y + H
+}
+
+/** RANDOM (user-approved mock, 2026-12-22): another of [ids], never [current]; null when there is no other. */
+object RandomPick {
+    fun other(ids: List<Int>, current: Int, rnd: Random = Random.Default): Int? {
+        val pool = ids.filter { it != current }
+        return if (pool.isEmpty()) null else pool[rnd.nextInt(pool.size)]
+    }
+}
+
+/**
+ * The launcher cartridge as a solid (user-approved mock, 2026-12-22): a 30 px wide box, [THICK] px deep, turned [angle] about its vertical
+ * axis and seen straight on. [faces] gives the visible faces as screen columns relative to the centre, back to front order not needed
+ * (visible faces never overlap). Light comes from the left: a side facing left is lit; front and back darken when turned well away.
+ */
+object CartridgeDepth {
+    const val HALF_W = 15f
+    const val THICK = 6
+    enum class Kind { FRONT, BACK, LEFT, RIGHT }
+    class Face(val kind: Kind, val x0: Int, val x1: Int, val lit: Boolean) // columns x0 until x1
+
+    fun faces(angle: Float): List<Face> {
+        val c = cos(angle); val s = sin(angle); val hd = THICK / 2f
+        fun x(u: Float, d: Float) = u * c + d * s
+        val out = ArrayList<Face>(2)
+        fun add(k: Kind, a: Float, b: Float, lit: Boolean) {
+            val x0 = Math.round(minOf(a, b)); val x1 = Math.round(maxOf(a, b))
+            if (x1 > x0) out += Face(k, x0, x1, lit)
+        }
+        if (c > 0) add(Kind.FRONT, x(-HALF_W, hd), x(HALF_W, hd), s <= 0.75f)
+        if (c < 0) add(Kind.BACK, x(HALF_W, -hd), x(-HALF_W, -hd), s >= -0.75f)
+        if (s > 0) add(Kind.LEFT, x(-HALF_W, -hd), x(-HALF_W, hd), c > 0)
+        if (s < 0) add(Kind.RIGHT, x(HALF_W, hd), x(HALF_W, -hd), c < 0)
+        return out
     }
 }
 
@@ -163,6 +207,9 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
         return select(slot)
     }
 
+    /** Select [gameId] as a tap on it would (slide to it); None when the shelf does not show it. */
+    fun selectGame(gameId: Int): Result { val slot = order.cursorFor(gameId); return if (slot < 0) Result.None else select(slot) }
+
     private fun step(d: Int): Result = select((selectedSlot + d).coerceIn(0, count - 1))
 
     private fun select(slot: Int): Result {
@@ -223,16 +270,30 @@ class CartridgeSpin {
     private var dragging = false
     private var lastX = 0; private var lastT = 0L; private var vSmooth = 0f
 
-    fun down(x: Int, tMs: Long) { dragging = true; omega = 0f; lastX = x; lastT = tMs; vSmooth = 0f }
+    /** The label the launcher cartridge wears (0-based); a tap rolls another (RANDOM, user-approved 2026-12-22). */
+    var label = 0
+    private var downX = 0; private var downT = 0L; private var moved = 0
+
+    fun down(x: Int, tMs: Long) { dragging = true; omega = 0f; lastX = x; lastT = tMs; vSmooth = 0f; downX = x; downT = tMs; moved = 0 }
     fun move(x: Int, tMs: Long) {
         if (!dragging) return
-        val dx = x - lastX; angle += dx * RAD_PER_PX
+        val dx = x - lastX; angle += dx * RAD_PER_PX; moved = maxOf(moved, abs(x - downX))
         val dt = (tMs - lastT).coerceAtLeast(1L) / 1000f
         val v = dx * RAD_PER_PX / dt
         vSmooth = if (vSmooth == 0f) v else vSmooth * 0.6f + v * 0.4f
         lastX = x; lastT = tMs
     }
-    fun up(tMs: Long) { dragging = false; omega = if (tMs - lastT > 80) 0f else vSmooth.coerceIn(-MAX_OMEGA, MAX_OMEGA) }
+    /** Returns true for a tap (no drag, short): the caller rolls a new label. */
+    fun up(tMs: Long, rnd: Random = Random.Default): Boolean {
+        dragging = false
+        if (moved <= TAP_SLOP && tMs - downT <= TAP_MS) {
+            omega = 0f
+            label = RandomPick.other((0 until HubOrder.GAMES).toList(), label, rnd) ?: label
+            return true
+        }
+        omega = if (tMs - lastT > 80) 0f else vSmooth.coerceIn(-MAX_OMEGA, MAX_OMEGA)
+        return false
+    }
 
     fun update(dtSec: Float) {
         if (dragging) return
@@ -252,6 +313,8 @@ class CartridgeSpin {
         const val MAX_OMEGA = 30f
         const val REST_OMEGA = 1.5f
         const val DRAG = 1.6f
+        const val TAP_SLOP = 2   // canvas px (160 wide) a tap may wander
+        const val TAP_MS = 350L
     }
 }
 

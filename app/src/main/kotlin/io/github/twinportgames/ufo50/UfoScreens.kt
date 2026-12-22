@@ -21,6 +21,8 @@ class CompanionModel(
     val played: BooleanArray? = null,   // game id to the hub's played flag (dustedOff): lit label and no cobweb
     val text: GameText? = null,         // the game's own text for it, once read
     val base: Int = 1,                  // the hub's smallest iconID (game id + base = iconID), for the per-cartridge cobweb
+    val randomPressed: Boolean = false, // RANDOM just tapped: yellow label
+    val die: Int = 3,                   // the face (1..6) RANDOM's die shows
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -28,6 +30,7 @@ object UfoLayout {
     const val ID_ITEM = 10
     const val ID_TAB = 40
     const val ID_SHELF = 50
+    const val ID_RANDOM = 60
 }
 
 /** Drawing of every UFO 50 screen, from the mockups in work/un1 and work/nm1/mockups (uf_mock.py, un1_mock.py). Pure drawing: state comes in, pixels and touch targets go out. */
@@ -106,23 +109,49 @@ object UfoScreens {
         if (status != null) infoSegment(p, a, 4, 100, 152, status.take(17))
     }
 
-    /** The cartridge turned [spin].angle about its vertical axis: columns sampled nearest, the back plain. */
+    /**
+     * The cartridge turned [spin].angle about its vertical axis as a solid (user-approved mock, 2026-12-22): front with the label, a plain
+     * back, and 6 px side faces with the grip ridges. The face turned to the left light is lit; front and back go one purple darker when
+     * turned well away. Columns sampled nearest, only the game's own purples: no blending.
+     */
     fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin) {
-        val front = a.cartridge(0, lit = true, web = -1)
-        val c = cos(spin.angle.toDouble()); val w = (front.width * abs(c)).roundToInt().coerceAtLeast(1)
-        val x0 = NativeFit.LAUNCH_W / 2 - w / 2; val y = 34
-        // Scale the cartridge sideways by repainting its columns one pixel wide: nearest sampling keeps the pixels the game's.
-        val src = IntArray(front.width * front.height); front.getPixels(src, 0, front.width, 0, 0, front.width, front.height)
-        for (x in 0 until w) {
-            val sx0 = (((x + 0.5f) * front.width) / w).toInt().coerceIn(0, front.width - 1)
-            val sx = if (c < 0) front.width - 1 - sx0 else sx0
-            for (yy in 0 until front.height) {
-                val px = src[yy * front.width + sx]
-                // The back shows the body only: the label screen goes black.
-                val shown = if (c < 0 && sx0 in 3..26 && yy in 3..26) K else px
-                if (shown ushr 24 != 0) p.rect(x0 + x, y + yy, x0 + x, y + yy, shown)
+        val front = a.cartridge(spin.label, lit = true, web = -1)
+        val fw = front.width; val fh = front.height
+        val src = IntArray(fw * fh); front.getPixels(src, 0, fw, 0, 0, fw, fh)
+        val cx = NativeFit.LAUNCH_W / 2; val y = 34
+        for (f in CartridgeDepth.faces(spin.angle)) {
+            val w = f.x1 - f.x0
+            for (i in 0 until w) {
+                val sx = cx + f.x0 + i
+                when (f.kind) {
+                    CartridgeDepth.Kind.FRONT, CartridgeDepth.Kind.BACK -> {
+                        val back = f.kind == CartridgeDepth.Kind.BACK
+                        val u0 = (((i + 0.5f) * fw) / w).toInt().coerceIn(0, fw - 1)
+                        val u = if (back) fw - 1 - u0 else u0
+                        for (yy in 0 until fh) {
+                            var px = src[yy * fw + u]
+                            if (back && u in 3..26 && yy in 3..26) px = K // the back shows the body only
+                            if (!f.lit) px = darker(px)
+                            if (px ushr 24 != 0) p.rect(sx, y + yy, sx, y + yy, px)
+                        }
+                    }
+                    else -> {
+                        val t = ((i + 0.5f) * CartridgeDepth.THICK / w).toInt()
+                        for (yy in 0 until fh) { val px = sidePixel(t, yy, f.lit); p.rect(sx, y + yy, sx, y + yy, px) }
+                    }
+                }
             }
         }
+    }
+
+    private const val PURPLE = 0xFF4430BA.toInt(); private const val PURPLE_DARK = 0xFF340058.toInt(); private const val PURPLE_HI = 0xFF7060E4.toInt()
+    private fun darker(px: Int) = when (px) { PURPLE -> PURPLE_DARK; PURPLE_HI -> PURPLE; else -> px }
+    /** The side face, [CartridgeDepth.THICK] x 34: black outline, a bevel row on top, grip ridges on the front's grip rows. */
+    private fun sidePixel(t: Int, yy: Int, lit: Boolean): Int = when {
+        t == 0 || t == CartridgeDepth.THICK - 1 || yy == 0 || yy >= 33 -> K
+        yy == 1 -> if (lit) PURPLE_HI else PURPLE
+        yy == 26 || yy == 28 || yy == 30 -> K
+        else -> if (lit) PURPLE else PURPLE_DARK
     }
 
     // ---- companion in the game ----
@@ -230,7 +259,23 @@ object UfoScreens {
         m.text?.name?.let { textCenter(p, a.tall, w / 2, plankY + 18, it.uppercase()) }
         textCenter(p, a.normal, w / 2, plankY + 44, "NO. ${number(s.selectedId)}" + (m.text?.year?.let { "  $it" } ?: ""), LAVENDER)
         p.hit(0, plankY - 34 * SHELF_SCALE - 12, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
+        if (s.count > 1) randomButton(p, a, m.randomPressed, m.die)
     }
+
+    /** RANDOM: an info-bar segment with a pixel die and the label; pressed, it sits 1 px lower with a yellow label. */
+    private fun randomButton(p: Pen, a: UfoArt, pressed: Boolean, face: Int) {
+        val x = RandomButton.X; val y = RandomButton.Y + if (pressed) 1 else 0
+        p.bitmap(a.infoSegment(RandomButton.W), x, y)
+        val dx = x + 8; val dy = y + 4
+        p.rect(dx + 1, dy, dx + 7, dy + 8, WHITE); p.rect(dx, dy + 1, dx + 8, dy + 7, WHITE) // a 9x9 die with its corners cut
+        for ((px, py) in DIE_PIPS[(face - 1).coerceIn(0, 5)]) p.rect(dx + px, dy + py, dx + px, dy + py, K)
+        text(p, a.normal, x + 22, y + 5, "RANDOM", if (pressed) YELLOW else WHITE)
+        p.hit(RandomButton.X, RandomButton.Y, RandomButton.X + RandomButton.W - 1, RandomButton.Y + RandomButton.H - 1, UfoLayout.ID_RANDOM)
+    }
+    private val DIE_PIPS = listOf(
+        listOf(4 to 4), listOf(2 to 2, 6 to 6), listOf(2 to 2, 4 to 4, 6 to 6), listOf(2 to 2, 6 to 2, 2 to 6, 6 to 6),
+        listOf(2 to 2, 6 to 2, 4 to 4, 2 to 6, 6 to 6), listOf(2 to 2, 6 to 2, 2 to 4, 6 to 4, 2 to 6, 6 to 6),
+    )
 
     private val scaledCache = HashMap<Long, android.graphics.Bitmap>()
     private fun scaled(b: android.graphics.Bitmap, k: Int) = scaledCache.getOrPut(System.identityHashCode(b).toLong() shl 8 or k.toLong()) {

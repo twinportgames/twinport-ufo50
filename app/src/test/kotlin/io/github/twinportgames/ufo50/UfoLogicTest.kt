@@ -387,3 +387,55 @@ class CobwebTest {
         assertEquals(setOf(0, 1, 2, 3, 4, 5), (0 until 50).map { Cobweb.frame(it, 1) }.toSet())
     }
 }
+
+class RandomTest {
+    @org.junit.Test fun randomNeverPicksTheCurrentGameAndStaysInTheFilter() {
+        val shown = listOf(1, 4, 9, 20)
+        val seen = HashSet<Int>()
+        val rnd = kotlin.random.Random(7)
+        repeat(400) { val p = RandomPick.other(shown, 4, rnd)!!; assertTrue(p in shown && p != 4); seen += p }
+        assertEquals(setOf(1, 9, 20), seen)
+        assertNull(RandomPick.other(listOf(4), 4))
+        assertNull(RandomPick.other(emptyList(), -1))
+    }
+
+    @org.junit.Test fun randomOnTheShelfSelectsLikeATap() {
+        val shelf = ShelfModel(HubOrder(listOf(1, 4, 9)))
+        val r = shelf.selectGame(9)
+        assertTrue(r is ShelfModel.Result.Select && r.gameId == 9)
+        assertEquals(9, shelf.selectedId)
+        assertTrue(shelf.selectGame(30) is ShelfModel.Result.None) // filtered out: never sent to the hub
+    }
+
+    @org.junit.Test fun randomButtonSitsClearOfTheNameLineTheTabsAndTheScreenEdge() {
+        assertTrue(RandomButton.X + RandomButton.W <= 316)
+        assertTrue(RandomButton.Y + RandomButton.H <= TabStrip.TOP_OF_STRIP)
+        assertTrue(RandomButton.X >= 160 + 12 * 8 / 2 + 8) // the centred "NO. 02  1983" line ends at 208
+    }
+
+    @org.junit.Test fun aTapOnTheLauncherCartridgeRollsAnotherLabelADragDoesNot() {
+        val s = CartridgeSpin()
+        s.down(80, 0); assertTrue(s.up(100, kotlin.random.Random(1))); val l1 = s.label; assertTrue(l1 != 0 && l1 in 0 until 50)
+        s.down(80, 1000); s.move(95, 1050); assertFalse(s.up(1100)); assertEquals(l1, s.label)
+    }
+}
+
+class CartridgeDepthTest {
+    @org.junit.Test fun faceOnShowsOnlyTheFrontAndATurnShowsASide() {
+        val f0 = CartridgeDepth.faces(0f)
+        assertEquals(1, f0.size); assertEquals(CartridgeDepth.Kind.FRONT, f0[0].kind); assertEquals(30, f0[0].x1 - f0[0].x0)
+        val f1 = CartridgeDepth.faces(0.6f).map { it.kind }.toSet()
+        assertEquals(setOf(CartridgeDepth.Kind.FRONT, CartridgeDepth.Kind.LEFT), f1)
+        val side = CartridgeDepth.faces((Math.PI / 2).toFloat()).single { it.kind == CartridgeDepth.Kind.LEFT }
+        assertEquals(CartridgeDepth.THICK, side.x1 - side.x0) // edge-on: the full thickness
+        assertEquals(setOf(CartridgeDepth.Kind.BACK, CartridgeDepth.Kind.RIGHT), CartridgeDepth.faces(3.6f).map { it.kind }.toSet())
+    }
+
+    @org.junit.Test fun facesNeverOverlapAndStayNarrowerThanTheCanvas() {
+        for (i in 0 until 360) {
+            val fs = CartridgeDepth.faces(Math.toRadians(i.toDouble()).toFloat()).sortedBy { it.x0 }
+            for (k in 1 until fs.size) assertTrue(fs[k].x0 >= fs[k - 1].x1)
+            assertTrue(fs.first().x0 >= -20 && fs.last().x1 <= 20)
+        }
+    }
+}
