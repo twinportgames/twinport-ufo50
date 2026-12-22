@@ -168,9 +168,9 @@ class CartridgeSpinTest {
 
 class HubProbeTest {
     /** 50 icons ten to a row, ids placed by [idAt] (slot to id), ids offset by [base]. */
-    private fun grid(base: Int = 0, idAt: (Int) -> Int = { it }): DoubleArray = DoubleArray(250).also { a ->
+    private fun grid(base: Int = 0, idAt: (Int) -> Int = { it }): DoubleArray = DoubleArray(300).also { a ->
         // Created in a different order than the slots, like the game's instances.
-        for (k in 0 until 50) { val slot = (k * 7) % 50; a[k * 5 + 3] = ((idAt(slot) * 7) % 50 + 1).toDouble(); a[k * 5] = (idAt(slot) + base).toDouble(); a[k * 5 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 5 + 2] = 8.0 + 38.0 * (slot / 10) }
+        for (k in 0 until 50) { val slot = (k * 7) % 50; a[k * 6 + 3] = ((idAt(slot) * 7) % 50 + 1).toDouble(); a[k * 6] = (idAt(slot) + base).toDouble(); a[k * 6 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 6 + 2] = 8.0 + 38.0 * (slot / 10) }
     }
 
     @Test fun readsTheHubStateInNumberOrder() {
@@ -201,10 +201,10 @@ class HubProbeTest {
     }
 
     @Test fun incompleteIconsMeanNoOrder() {
-        val g = grid().copyOf(247)
+        val g = grid().copyOf(297)
         val s = HubProbe.parse(doubleArrayOf(3.0), intArrayOf(1), g)
         assertNull(s.order); assertFalse(s.orderKnown); assertEquals(3, s.cursor)
-        val dup = grid(); dup[5] = dup[0]
+        val dup = grid(); dup[6] = dup[0]
         assertNull(HubProbe.orderFromIcons(dup))
     }
 
@@ -260,25 +260,96 @@ class OrderDebounceTest {
     }
     @org.junit.Test fun liftedIconStaysInItsRow() {
         // 10 columns x 5 rows, ids row-major, but the selected icon (id 3) is lifted 6 px and one icon bobs 4 px: order unchanged.
-        val icons = DoubleArray(250)
-        for (i in 0 until 50) { icons[i * 5] = i + 1.0; icons[i * 5 + 3] = i + 1.0; icons[i * 5 + 1] = (i % 10) * 36.0; icons[i * 5 + 2] = (i / 10) * 48.0 + (if (i == 3) -6.0 else if (i == 27) 4.0 else 0.0) }
+        val icons = DoubleArray(300)
+        for (i in 0 until 50) { icons[i * 6] = i + 1.0; icons[i * 6 + 3] = i + 1.0; icons[i * 6 + 1] = (i % 10) * 36.0; icons[i * 6 + 2] = (i / 10) * 48.0 + (if (i == 3) -6.0 else if (i == 27) 4.0 else 0.0) }
         assertEquals((0 until 50).toList(), HubProbe.orderFromIcons(icons)!!.second.ids)
     }
 }
 
 class MonoIconTest {
     @org.junit.Test fun labelIsTheHubsOneBasedMonoIconMinusOneAndPlayedIsDustedOff() {
-        val a = DoubleArray(250)
-        for (k in 0 until 50) { a[k * 5] = k.toDouble(); a[k * 5 + 1] = (k % 10) * 36.0; a[k * 5 + 2] = (k / 10) * 48.0; a[k * 5 + 3] = ((k * 7) % 50 + 1).toDouble(); a[k * 5 + 4] = if (k % 3 == 0) 1.0 else 0.0 }
+        val a = DoubleArray(300)
+        for (k in 0 until 50) { a[k * 6] = k.toDouble(); a[k * 6 + 1] = (k % 10) * 36.0; a[k * 6 + 2] = (k / 10) * 48.0; a[k * 6 + 3] = ((k * 7) % 50 + 1).toDouble(); a[k * 6 + 4] = if (k % 3 == 0) 1.0 else 0.0 }
         val (mono, played) = HubProbe.labelsFromIcons(a)!!
         assertEquals(0, mono[0]); assertEquals(7, mono[1]); assertEquals(14, mono[2])
         assertTrue(played[0]); assertFalse(played[1]); assertTrue(played[3])
     }
     @org.junit.Test fun unreadablePlayedFlagNeverCostsTheOrderOrLabels() {
-        val a = DoubleArray(250)
-        for (k in 0 until 50) { a[k * 5] = k.toDouble(); a[k * 5 + 1] = (k % 10) * 36.0; a[k * 5 + 2] = (k / 10) * 48.0; a[k * 5 + 3] = k + 1.0; a[k * 5 + 4] = Double.NaN }
+        val a = DoubleArray(300)
+        for (k in 0 until 50) { a[k * 6] = k.toDouble(); a[k * 6 + 1] = (k % 10) * 36.0; a[k * 6 + 2] = (k / 10) * 48.0; a[k * 6 + 3] = k + 1.0; a[k * 6 + 4] = Double.NaN }
         assertEquals((0 until 50).toList(), HubProbe.orderFromIcons(a)!!.second.ids)
         val (mono, played) = HubProbe.labelsFromIcons(a)!!
         assertEquals(5, mono[5]); assertFalse(played.any { it })
+    }
+}
+
+class FilterMirrorTest {
+    /**
+     * 50 icons as the game lays them out under a filter: the visible games first in [shown] order, then the excluded ones at the end
+     * (the hub draws empty tiles there), ten to a row, created in a scrambled order. Ids count from 1 like the game's.
+     */
+    private fun hub(shown: List<Int>, excludedFlag: Double = 1.0): DoubleArray {
+        val slots = shown + (0 until 50).filter { it !in shown }
+        return DoubleArray(300).also { a ->
+            for (k in 0 until 50) {
+                val slot = (k * 7) % 50; val id = slots[slot]
+                a[k * 6] = id + 1.0; a[k * 6 + 1] = 16.0 + 36.0 * (slot % 10); a[k * 6 + 2] = 8.0 + 38.0 * (slot / 10)
+                a[k * 6 + 3] = id + 1.0; a[k * 6 + 4] = 0.0; a[k * 6 + 5] = if (id in shown) 0.0 else excludedFlag
+            }
+        }
+    }
+
+    @org.junit.Test fun shelfShowsOnlyTheCartridgesTheFilterShows() {
+        val shown = listOf(1, 4, 9, 13, 20, 31, 44)
+        val s = HubProbe.parse(doubleArrayOf(5.0), intArrayOf(1), hub(shown))
+        assertTrue(s.up); assertEquals(shown, s.order!!.ids)
+        assertEquals(-1, s.order!!.cursorFor(0)) // Barbuta is filtered out: not on the shelf
+        // Labels and played flags still cover every game, so a later filter change needs no new read.
+        assertEquals(50, s.mono!!.size)
+    }
+
+    @org.junit.Test fun unreadableExcludedFlagCountsAsShown() {
+        val s = HubProbe.parse(doubleArrayOf(1.0), intArrayOf(1), hub(listOf(2, 3), excludedFlag = Double.NaN))
+        assertEquals(50, s.order!!.size)
+    }
+
+    @org.junit.Test fun newFilterCentresOnTheHubSelectionInOneStep() {
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        shelf.followCursor(3); repeat(100) { shelf.update(0.016f) }
+        assertEquals(3f, shelf.pos)
+        val filtered = HubOrder(listOf(1, 4, 9, 13, 20))
+        shelf.setOrder(filtered, prefer = 13)
+        assertEquals(13, shelf.selectedId); assertEquals(3f, shelf.pos) // slot of 13, placed at once
+        assertFalse(shelf.moving) // no slide from the old place, so no flicker
+        // The hub's selection is not given or not shown: keep the current game if it is shown, else the first.
+        shelf.setOrder(HubOrder(listOf(20, 13, 4)), prefer = 0)
+        assertEquals(13, shelf.selectedId); assertEquals(1f, shelf.pos)
+        shelf.setOrder(HubOrder(listOf(7, 8)))
+        assertEquals(7, shelf.selectedId); assertEquals(0f, shelf.pos)
+    }
+
+    @org.junit.Test fun emptyFilterResultIsAnEmptyShelfThatSurvivesTouches() {
+        val s = HubProbe.parse(doubleArrayOf(1.0), intArrayOf(1), hub(emptyList()))
+        assertTrue(s.up); assertTrue(s.orderKnown); assertEquals(0, s.order!!.size)
+        val shelf = ShelfModel(HubOrder((0 until 50).toList()))
+        shelf.setOrder(s.order!!, prefer = s.cursor)
+        assertTrue(shelf.empty); assertEquals(-1, shelf.selectedId)
+        assertEquals(ShelfModel.Result.None, run { shelf.down(160, 0); shelf.up(160, 10) }) // tap
+        assertEquals(ShelfModel.Result.None, run { shelf.down(4, 0); shelf.up(4, 10) }) // edge step
+        shelf.down(200, 0); shelf.move(100, 16); shelf.up(60, 32); repeat(20) { shelf.update(0.016f) } // fling
+        assertEquals(0f, shelf.pos)
+        shelf.followCursor(4) // nothing to follow
+        assertEquals(-1, shelf.selectedId)
+        shelf.setOrder(HubOrder(listOf(2, 4, 6)), prefer = 4) // the filter shows games again
+        assertEquals(4, shelf.selectedId); assertEquals(1f, shelf.pos)
+    }
+
+    @org.junit.Test fun aFilterChangeIsAdoptedOnlyOnceStable() {
+        val d = OrderDebounce(3)
+        val all = (0 until 50).toList(); val some = listOf(1, 4, 9)
+        assertEquals(null, d.offer(all)); assertEquals(null, d.offer(all)); assertEquals(all, d.offer(all))
+        assertEquals(null, d.offer(some)); assertEquals(null, d.offer(all)) // a mid-animation reading resets
+        assertEquals(null, d.offer(some)); assertEquals(null, d.offer(some)); assertEquals(some, d.offer(some))
+        assertEquals(null, d.offer(emptyList())); assertEquals(null, d.offer(emptyList())); assertEquals(emptyList<Int>(), d.offer(emptyList()))
     }
 }

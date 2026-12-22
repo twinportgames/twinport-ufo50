@@ -209,10 +209,12 @@ object UfoScreens {
     private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
         val s = m.shelf
-        header(p, a, if (s != null) title(m, s.selectedId) else "", if (m.hubUp) m.text?.year?.toString() else null, m.fps)
+        val showing = s != null && m.hubUp && !s.empty // the hub is up and its filter shows at least one cartridge
+        header(p, a, if (showing) title(m, s!!.selectedId) else "", if (showing) m.text?.year?.toString() else null, m.fps)
         val plankY = 146
         p.rect(0, plankY, w - 1, plankY, WHITE); p.rect(0, plankY + 1, w - 1, plankY + 5, 0xFF7840C8.toInt()); p.rect(0, plankY + 6, w - 1, plankY + 8, K)
-        if (s == null || !m.hubUp) return // no hub yet: an empty shelf, no cartridges, no title
+        if (!showing) return // no hub yet, or a filter that shows nothing: an empty shelf, no cartridges, no title
+        s!!
         for (slot in 0 until s.count) {
             val x = ShelfModel.cartX(slot, s.pos)
             if (x < -ShelfModel.CART_W || x > w) continue

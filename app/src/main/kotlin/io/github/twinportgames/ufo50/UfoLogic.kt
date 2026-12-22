@@ -63,8 +63,8 @@ class HubOrder(val ids: List<Int>) {
 class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
     var order: HubOrder = order
         private set
-    /** Game id of the selected cartridge. */
-    var selectedId: Int = order.idAt(0)
+    /** Game id of the selected cartridge, or -1 while the shelf is empty (a hub filter that shows nothing). */
+    var selectedId: Int = order.ids.firstOrNull() ?: -1
         private set
     /** Scroll position: the slot at the centre of the shelf, fractional while moving. */
     var pos: Float = 0f
@@ -83,12 +83,21 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
     /** What a finished touch asks of the game: move the hub cursor to [gameId]'s slot under the current sort. */
     sealed class Result { object None : Result(); class Select(val gameId: Int) : Result() }
 
-    /** The sort changed on the top screen: keep the same game selected and show the new order, with the shelf recentred on it. */
-    fun setOrder(o: HubOrder) {
-        order = o
-        if (o.cursorFor(selectedId) < 0) selectedId = o.idAt(0)
-        pos = o.cursorFor(selectedId).toFloat(); velocity = 0f; snapTo = null
+    /**
+     * The sort or filter changed on the top screen: show the new order (only the cartridges the hub shows), centred in one step, with no
+     * slide, on [prefer] (the hub's own selection) when it is in the order, else on the game already selected, else on the first.
+     */
+    fun setOrder(o: HubOrder, prefer: Int? = null) {
+        order = o; velocity = 0f; snapTo = null
+        selectedId = when {
+            prefer != null && o.cursorFor(prefer) >= 0 -> prefer
+            o.cursorFor(selectedId) >= 0 -> selectedId
+            else -> o.ids.firstOrNull() ?: -1
+        }
+        pos = o.cursorFor(selectedId).coerceAtLeast(0).toFloat()
     }
+
+    val empty get() = order.size == 0
 
     /** The game's own cursor moved (controller on the top screen): follow it. */
     fun followCursor(gameId: Int) {
@@ -105,7 +114,7 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
         if (touch == Touch.NONE) return
         if (touch == Touch.DOWN && abs(x - downX) > SLOP) touch = Touch.DRAG
         if (touch == Touch.DRAG) {
-            pos = (downPos - (x - downX) / PITCH.toFloat()).coerceIn(0f, (count - 1).toFloat())
+            pos = (downPos - (x - downX) / PITCH.toFloat()).coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
             val dt = (tMs - lastT).coerceAtLeast(1L)
             val v = -(x - lastX) / PITCH.toFloat() / (dt / 1000f)
             vSmooth = if (vSmooth == 0f) v else vSmooth * 0.6f + v * 0.4f
@@ -120,20 +129,21 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
             Touch.DRAG -> {
                 // A finger that rested before lifting does not fling.
                 val v = if (tMs - lastT > 80) 0f else vSmooth
-                if (abs(v) >= FLING_MIN) velocity = v else snapTo = pos.roundToInt().coerceIn(0, count - 1)
+                if (abs(v) >= FLING_MIN) velocity = v else snapTo = pos.roundToInt().coerceIn(0, (count - 1).coerceAtLeast(0))
                 Result.None
             }
             Touch.DOWN -> tap(downX)
         }
     }
 
-    fun cancel() { if (touch != Touch.NONE) { touch = Touch.NONE; snapTo = pos.roundToInt().coerceIn(0, count - 1) } }
+    fun cancel() { if (touch != Touch.NONE) { touch = Touch.NONE; snapTo = pos.roundToInt().coerceIn(0, (count - 1).coerceAtLeast(0)) } }
 
     /** A tap at canvas x: an edge strip steps one cartridge, anything else selects the cartridge there (null result in a gap). */
     private fun tap(x: Int): Result {
+        if (empty) return Result.None
         if (x < EDGE) return step(-1)
         if (x >= WIDTH - EDGE) return step(1)
-        val slot = slotAt(x, pos) ?: return Result.None
+        val slot = slotAt(x, pos, count) ?: return Result.None
         return select(slot)
     }
 
@@ -147,6 +157,7 @@ class ShelfModel(order: HubOrder = HubOrder.DEFAULT) {
     /** Advance the motion by [dtSec]: momentum with friction, then a critically damped snap onto the nearest cartridge. */
     fun update(dtSec: Float) {
         if (touch == Touch.DRAG) return
+        if (empty) { velocity = 0f; snapTo = null; return }
         if (velocity != 0f) {
             pos = (pos + velocity * dtSec).coerceIn(0f, (count - 1).toFloat())
             velocity *= exp(-FRICTION * dtSec)
@@ -238,6 +249,8 @@ object HubProbe {
     const val ICON_OBJECT = "oIcon"
     const val CURSOR = "selGame"
     val GLOBALS = listOf(CURSOR)
+    /** Values per icon in the host's snapshot: iconID, x, y, myMonoIcon, dustedOff, excluded. */
+    const val STRIDE = 6
     val OBJECTS = listOf(HUB_OBJECT)
 
     /**
@@ -254,8 +267,8 @@ object HubProbe {
 
     /** The grid's order from the icons' (iconID, x, y) triples, or null unless there are exactly 50 distinct ids forming one run of 50. */
     fun orderFromIcons(icons: DoubleArray): Pair<Int, HubOrder>? {
-        if (icons.size != HubOrder.GAMES * 5 || icons.indices.any { it % 5 < 3 && !icons[it].isFinite() }) return null
-        val items = (0 until HubOrder.GAMES).map { Triple(icons[it * 5].toInt(), icons[it * 5 + 1], icons[it * 5 + 2]) }
+        if (icons.size != HubOrder.GAMES * STRIDE || icons.indices.any { it % STRIDE < 3 && !icons[it].isFinite() }) return null
+        val items = (0 until HubOrder.GAMES).map { Triple(icons[it * STRIDE].toInt(), icons[it * STRIDE + 1], icons[it * STRIDE + 2]) }
         val base = items.minOf { it.first }
         if (items.map { it.first }.toSet() != (base until base + HubOrder.GAMES).toSet()) return null
         // Rows by gaps in y (robust to a few pixels of animation), then left to right inside each row.
@@ -276,10 +289,19 @@ object HubProbe {
         val o = orderFromIcons(icons) ?: return null
         val mono = IntArray(HubOrder.GAMES) { -1 }; val played = BooleanArray(HubOrder.GAMES)
         for (k in 0 until HubOrder.GAMES) {
-            val id = icons[k * 5].toInt() - o.first; val m = icons[k * 5 + 3].toInt() - 1
-            if (id in mono.indices && m in 0 until HubOrder.GAMES) { mono[id] = m; played[id] = icons[k * 5 + 4] > 0.5 }
+            val id = icons[k * STRIDE].toInt() - o.first; val m = icons[k * STRIDE + 3].toInt() - 1
+            if (id in mono.indices && m in 0 until HubOrder.GAMES) { mono[id] = m; played[id] = icons[k * STRIDE + 4] > 0.5 }
         }
         return if (mono.any { it < 0 }) null else mono to played
+    }
+
+    /**
+     * The order the hub shows under its current filter: the grid order without the games the filter excludes (oIcon.excluded; the game
+     * moves them to the end of the grid and draws empty tiles there). An unreadable flag counts as not excluded. May be empty.
+     */
+    fun visibleOrder(icons: DoubleArray, full: Pair<Int, HubOrder>): HubOrder {
+        val excluded = (0 until HubOrder.GAMES).filter { icons[it * STRIDE + 5] > 0.5 }.map { icons[it * STRIDE].toInt() - full.first }.toSet()
+        return HubOrder(full.second.ids.filter { it !in excluded })
     }
 
     fun parse(globals: DoubleArray, presence: IntArray, icons: DoubleArray = DoubleArray(0)): State {
@@ -289,7 +311,7 @@ object HubProbe {
         val base = o?.first ?: 0
         val cursor = globals.getOrNull(0)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.minus(base)?.takeIf { it in 0 until HubOrder.GAMES }
         val l = if (o != null) labelsFromIcons(icons) else null
-        return State(up, cursor, o?.second, base, l?.first, l?.second)
+        return State(up, cursor, o?.let { visibleOrder(icons, it) }, base, l?.first, l?.second)
     }
 }
 

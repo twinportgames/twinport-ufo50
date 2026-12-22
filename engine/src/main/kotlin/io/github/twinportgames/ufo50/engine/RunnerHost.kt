@@ -113,7 +113,7 @@ class RunnerHost(
     /** Sets a numeric global of the game on the render thread, between frames (patch 0026). Used to move the hub cursor from the companion; queued, so it is fire and forget. */
     fun setGlobalReal(name: String, value: Double) { if (!closed && runnerStarted) queue.add(Runnable { ButterscotchNative.pokeGlobalReal(name, value) }) }
 
-    /** The hub icons as (iconID, x, y, myMonoIcon, dustedOff) groups of five (myMonoIcon is the 1-based label the hub draws; dustedOff is its played flag), or empty when the hub is not up. */
+    /** The hub icons as (iconID, x, y, myMonoIcon, dustedOff, excluded) groups of six (myMonoIcon is the 1-based label the hub draws; dustedOff is its played flag; excluded is set by the hub's filter), or empty when the hub is not up. */
     private fun readIcons(): DoubleArray {
         if (iconObject == null) return DoubleArray(0)
         val ids = ButterscotchNative.peekAllInstancesReal(iconObject, "iconID") ?: return DoubleArray(0)
@@ -122,8 +122,10 @@ class RunnerHost(
         val ys = ButterscotchNative.peekAllInstancesReal(iconObject, "y") ?: return DoubleArray(0)
         val ms = ButterscotchNative.peekAllInstancesReal(iconObject, "myMonoIcon") ?: return DoubleArray(0)
         val ds = ButterscotchNative.peekAllInstancesReal(iconObject, "dustedOff") ?: return DoubleArray(0)
-        if (xs.size != ids.size || ys.size != ids.size || ms.size != ids.size || ds.size != ids.size) return DoubleArray(0)
-        return DoubleArray(ids.size * 5) { i -> when (i % 5) { 0 -> ids[i / 5]; 1 -> xs[i / 5]; 2 -> ys[i / 5]; 3 -> ms[i / 5]; else -> ds[i / 5] } }
+        val es = ButterscotchNative.peekAllInstancesReal(iconObject, "excluded") ?: return DoubleArray(0)
+        if (xs.size != ids.size || ys.size != ids.size || ms.size != ids.size || ds.size != ids.size || es.size != ids.size) return DoubleArray(0)
+        val cols = arrayOf(ids, xs, ys, ms, ds, es)
+        return DoubleArray(ids.size * 6) { i -> cols[i % 6][i / 6] }
     }
 
     private val texts = java.util.concurrent.ConcurrentHashMap<Int, GameText>()

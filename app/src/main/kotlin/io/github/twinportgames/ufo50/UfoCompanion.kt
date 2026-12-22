@@ -50,7 +50,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
         orderDebounce.offer(hub.order?.ids)?.let { ids ->
-            if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids)) }
+            // A new sort or filter: the visible set, centred on the hub's own selection in one step (no slide from the old place).
+            if (ids != shelf.order.ids) { android.util.Log.i("UfoShelf", "shelf order -> ${ids.take(12)}"); shelf.setOrder(HubOrder(ids), hub.cursor) }
         }
         val c = hub.cursor
         if (hub.up && c != null) { shelf.followCursor(c); shownGame = c }
