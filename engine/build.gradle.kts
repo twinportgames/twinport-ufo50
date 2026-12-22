@@ -30,6 +30,9 @@ android {
                     "-DENABLE_LEGACY_GL=OFF",
                     "-DAUDIO_BACKEND=miniaudio",
                     "-DVIDEO_BACKEND=none",
+                    // Shipped builds never abort on an array write with a negative index: it is logged once (logs/latest.log, with the
+                    // game code that made it) and skipped. Desktop test builds leave this off and stop at the fault. See README.
+                    "-DBS_LENIENT_NEGATIVE_ARRAY_WRITE=ON",
                 )
                 cppFlags += "-std=c++17"
                 cFlags += "-std=gnu99"

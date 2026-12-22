@@ -21,3 +21,9 @@ Controller goes to the game as a real gamepad (ADR 0014). Android Back opens the
 ## Building
 
 `scripts/build.sh` (runs the unit tests, then `assembleDebug`). Needs the Twinport toolchains directory (JDK 17, Android SDK, NDK 27.2).
+
+## Runner faults and the negative-index safety net
+
+- A failed requirement in the runner logs the game code that was running before it stops: code entry, self object and instance, the event's object, the bytecode offset and up to eight callers (`logs/latest.log`, tag `Requirement failed` followed by `in gml_...` / `called from ...`).
+- **Shipped builds do not abort on an array write with a negative index.** `engine/build.gradle.kts` passes `-DBS_LENIENT_NEGATIVE_ARRAY_WRITE=ON`: the first such write is logged once with the same context and skipped, later ones are skipped silently. GameMaker itself would stop the game there, so a logged skip always means a runner bug to fix; the net only keeps the player's session alive. Desktop builds leave the option off and stop at the fault.
+- `scripts/test-filter-cycle.sh` is the desktop regression test for the RC2 shelf crash. It runs the patched runner headless against your own `data.win` (nothing from the game enters the repo), checks that the game's random number generator never goes negative, and cycles every shelf filter in both directions with wrap-around. Cause of that crash: the runner did `& | ^ << >> ~` in 32 bits where GameMaker uses 64 (`patches/butterscotch/0030`).
