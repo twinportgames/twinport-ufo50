@@ -88,6 +88,12 @@ abstract class NativeView(context: Context, protected var canvasW: Int, protecte
     private val blit = Paint().apply { isAntiAlias = false; isFilterBitmap = false }
     private var pressed: Hit? = null
 
+    init {
+        // Never take key focus: a focused clickable view eats the pad's A as a confirm key once a key press leaves touch mode, so A
+        // stopped reaching the activity's menu after the first press (found on the Duo, 2026-12-22). Keys belong to the activity.
+        isFocusable = false; isFocusableInTouchMode = false
+    }
+
     protected abstract fun paint(p: Pen, w: Int, h: Int)
     protected open fun onHit(id: Int) {}
     protected open fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean = false
