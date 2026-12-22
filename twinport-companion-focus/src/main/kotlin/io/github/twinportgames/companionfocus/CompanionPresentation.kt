@@ -23,8 +23,10 @@ import android.view.WindowInsetsController
  * Touch, mouse and stylus stay here. It hides the second display's system bars itself.
  */
 open class CompanionPresentation(val host: Activity, display: Display) : Presentation(host, display) {
-    /** Called for every touch on the companion, before the views see it. */
+    /** Called for the start (ACTION_DOWN) of every touch on the companion, before the views see it. A host may replace it; [onTouchEvent] is the one that cannot be lost. */
     var onTouch: (() -> Unit)? = null
+    /** Called for every touch event (all actions) on the companion, before the views see it and before [onTouch]. CompanionHost wires its `onCompanionTouch` here. */
+    var onTouchEvent: ((MotionEvent) -> Unit)? = null
     /** Called when a key or joystick event arrived here and was handed to the host: the controller is aimed at this display. */
     var onForwarded: (() -> Unit)? = null
     /** Called when text entry is switched; CompanionHost suspends its focus guard meanwhile. */
@@ -120,7 +122,7 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
         }
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouch?.invoke()
+            CompanionInput.relayTouch(event, event.actionMasked == MotionEvent.ACTION_DOWN, onTouchEvent, onTouch)
             return base.dispatchTouchEvent(event)
         }
 

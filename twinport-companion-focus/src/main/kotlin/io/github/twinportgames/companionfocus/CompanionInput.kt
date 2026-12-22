@@ -27,6 +27,12 @@ object CompanionInput {
         !textFocus || isPadSource(source) || isGamepadButton(keyCode)
 
     /** Joystick-class motion (sticks, hat D-pad, analog triggers) goes to the host activity. Touch, mouse and stylus stay. */
+    /** Hands a companion touch on: [onCompanionTouch] sees every event, then the chained [onTouch] runs on ACTION_DOWN only. */
+    fun <E> relayTouch(event: E, isDown: Boolean, onCompanionTouch: ((E) -> Unit)?, onTouch: (() -> Unit)?) {
+        onCompanionTouch?.invoke(event)
+        if (isDown) onTouch?.invoke()
+    }
+
     fun forwardsMotion(source: Int): Boolean = source and InputDevice.SOURCE_CLASS_JOYSTICK != 0
 
     /**

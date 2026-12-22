@@ -127,4 +127,22 @@ class CompanionInputTest {
         assertFalse(r.allow(999))
         assertTrue(r.allow(1001))
     }
+
+    // ---- companion touch relay ----
+
+    @Test fun hostCallbackSeesEveryTouchEventAndChainedOnTouchOnlyTheDown() {
+        val seen = mutableListOf<String>()
+        CompanionInput.relayTouch("down", true, { seen += "host:$it" }, { seen += "chain" })
+        CompanionInput.relayTouch("move", false, { seen += "host:$it" }, { seen += "chain" })
+        CompanionInput.relayTouch("up", false, { seen += "host:$it" }, { seen += "chain" })
+        assertEquals(listOf("host:down", "chain", "host:move", "host:up"), seen)
+    }
+
+    @Test fun relayWorksWithEitherCallbackMissing() {
+        val seen = mutableListOf<String>()
+        CompanionInput.relayTouch("down", true, null, { seen += "chain" })
+        CompanionInput.relayTouch("down", true, { seen += "host" }, null)
+        CompanionInput.relayTouch<String>("down", true, null, null)
+        assertEquals(listOf("chain", "host"), seen)
+    }
 }

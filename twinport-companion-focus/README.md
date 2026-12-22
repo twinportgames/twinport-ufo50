@@ -21,6 +21,8 @@ The 2026-12-22 incident's actual cause: the Duo's screen focus mode was **locked
 
 ```kotlin
 private val companion = CompanionHost(this, content = { p -> MyCompanionView(p.context) }, onChanged = { dual -> useDrawer(!dual) })
+// Safe as a field initializer: the host looks up system services lazily (first use is in onStart).
+// Versions up to 26f7b35 called getSystemService in the constructor, which throws before Activity.onCreate.
 override fun onStart() { super.onStart(); companion.onStart() }      override fun onStop() { super.onStop(); companion.onStop() }
 override fun onResume() { super.onResume(); companion.onResume() }   override fun onPause() { super.onPause(); companion.onPause() }
 override fun onDestroy() { companion.onFinish(); super.onDestroy() } override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); companion.onWindowFocusChanged(f) }
@@ -34,6 +36,10 @@ Every activity of the port gets its own `CompanionHost` (launcher, browser, game
 - **`CompanionPresentation`**: `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`, hides the second display's system bars, and wraps the window's `Window.Callback`: any key or joystick-class motion event it receives is handed to the host activity (`dispatchKeyEvent`, `dispatchGenericMotionEvent`). Touch, mouse and stylus stay with the companion. `setTextEntry(true, editView)` is the typing mode (Sisyphus notes, Void Stranger's notebook WRITE tool): the window becomes focusable, the edit view takes focus and the soft keyboard is shown for it; the keyboard's keys and Back stay with the companion, the controller's still go to the host, and the focus guard pauses (the keyboard window is an expected focus target). `setTextEntry(false)`, on done, Back or a tap outside the edit, hides the keyboard, makes the window unfocusable again and reclaims the controller once. Without typing mode an unfocusable window cannot hold the keyboard: it closes at the next tap.
 - **Cover lifecycle**: shown at `onStart`, kept through `onPause`, dismissed at `onStop` and on finish. Between two of our activities the incoming one shows its cover first and the outgoing one's is dismissed in the same call, so there is no gap and never two. Display added, removed or changed: the cover follows; a cover the system cancels is put back (at most 5 times in 10 s).
 - **Focus guard**, only while resumed: on resume, on `onTopResumedActivityChanged(false)`, on window-focus loss, on a companion touch and on a key that arrived at the companion, it waits 300 ms and then, if the activity is resumed but **not top resumed**, calls `ActivityManager.moveTaskToFront(taskId, 0)` (fallback without the permission: `startActivity` of itself with `FLAG_ACTIVITY_REORDER_TO_FRONT` and `setLaunchDisplayId`), requests view focus, and re-shows the cover so it is above whatever was started over it. At most 4 reclaims in 10 s.
+
+## Companion touch hook
+
+`CompanionHost(..., onCompanionTouch: ((MotionEvent) -> Unit)? = null)`, also a `var` (`companion.onCompanionTouch = { e -> ... }`). It is called for **every** touch event on the companion window (all actions, not only the first DOWN), before the companion's views see it, and it is read at call time, so it works whether it is set before or after `show()` and whatever order the `content` lambda runs in. It never consumes the event. Underneath, the host wires it to `CompanionPresentation.onTouchEvent`. The older `CompanionPresentation.onTouch` (DOWN only, no event; the host uses it to kick the focus guard) is unchanged and still chains: `CompanionInput.relayTouch` runs the event callback first, then `onTouch` on DOWN.
 
 ## Consumers
 
