@@ -43,7 +43,7 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0016  working_directory is the save folder (a GameMaker game may build its save paths from it, so its saves land in the app's save
         folder, which the launcher exports and imports, and not beside the game files on the SD card)
 
-Patches 0017 to 0032 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
+Patches 0017 to 0034 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
 
   0017  json_parse accepts a trailing comma in objects and arrays (as GameMaker does)
   0018  appkit: the headless window is transparent, off-screen and excluded from cycling (host test runs only)
@@ -65,6 +65,10 @@ Patches 0017 to 0032 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
         object, the event's object, the bytecode offset and up to eight callers; the hook is a weak symbol)
   0032  Option BS_LENIENT_NEGATIVE_ARRAY_WRITE: a negative-index array write is logged once and skipped (off by default, so desktop
         runs and tests still stop at the fault; the shipped build turns it on)
+  0033  Loaded audio groups are kept by group number, not by load order (the group list is a table indexed by group number, so
+        audio_group_is_loaded(N) is true only for a group that is loaded; a game that loads one music group on demand now starts)
+  0034  BS_AUDIO_DEVICE=null: the real audio backend on a null device, also when headless (silent, real-time, same group loading as
+        on a device; for desktop regression tests)
 
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
 Void Stranger app's host queries and script_execute fix, carried unchanged; 0010 is the ZR1 patch; 0011 to 0016 are new here.
