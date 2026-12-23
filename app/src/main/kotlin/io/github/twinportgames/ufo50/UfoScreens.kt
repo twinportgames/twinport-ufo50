@@ -81,11 +81,10 @@ object UfoScreens {
     fun launcher(p: Pen, a: UfoArt, menu: Menu, lines: List<String>?, okLabel: String?, version: String, fileLine: List<String>) {
         libraryBg(p, a, NativeFit.MAIN_W, NativeFit.MAIN_H)
         p.bitmap(a.logo, 12, 20)
-        text(p, a.normal, 16, 160, version)
-        fileLine.forEachIndexed { i, l -> text(p, a.normal, 16, 176 + 12 * i, l) }
+        for (l in LauncherLayout.leftColumn(version, fileLine)) text(p, a.normal, l.x, l.y, l.text) // ends before the hand, whichever row is selected
         if (lines != null) { message(p, a, lines, okLabel); return }
         menu.items.forEachIndexed { i, t ->
-            val y = 10 + i * 28
+            val y = LauncherLayout.rowY(i)
             panel(p, a, 172, y, 372, y + 24)
             text(p, a.tall, 186, y + 4, t)
             p.hit(172, y, 372, y + 24, UfoLayout.ID_ITEM + i)
