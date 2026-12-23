@@ -183,7 +183,7 @@ sealed class WinsOp {
 /**
  * Where everything goes on the 320x240 companion canvas, from the approved mock (work/rich/ufo50, spikes/rich-mocks/ufo50_rich.py): WINS
  * beside the cartridge, then GARDEN, TIME SPENT and STATISTICS down the panel at the mock's places. A section that needs more lines than
- * the mock drew pushes the ones below it down; STATISTICS shows the lines that still fit.
+ * the mock drew pushes the ones below it down. The mock's page holds one STATISTICS record; see [ops] for what happens with more.
  */
 object WinsLayout {
     const val WINS_X = 56; const val LEFT = 14; const val RIGHT = 306
@@ -191,8 +191,10 @@ object WinsLayout {
     const val WIDE_CHARS = (RIGHT - LEFT) / 8            // 36
     const val WINS_Y = 36; const val GARDEN_Y = 96; const val TIME_Y = 136; const val STATS_Y = 184
     const val HEAD_H = 14; const val LINE_H = 10; const val GROUP_GAP = 2
-    /** No text below this row: the panel's bottom border starts under it. */
-    const val BOTTOM = 218
+    /** Text ends above this row (a line's 8 px must fit): the panel's bottom border and its air start here, as on INFO and CONTROLS. */
+    const val BOTTOM = 212
+    /** The cartridge beside WINS ends on this row. */
+    const val CART_FOOT = 68
     // sInfoIcons frames of the hub's pages
     const val ICON_TIME = 2; const val ICON_STATS = 3; const val ICON_WINS = 4; const val ICON_GARDEN = 5
     const val CHERRY = 0xFFFF6080.toInt()
@@ -206,8 +208,27 @@ object WinsLayout {
         if (label.length + 1 + value.length <= WIDE_CHARS) listOf(label to value) else listOf(label to null, "" to value)
     }
 
+    /**
+     * The page's draw list. Three tries, the first that shows every STATISTICS record wins, else the last: the mock's places; the same
+     * with the empty rows between sections closed up; and that with GARDEN's "TO GIVE A GIFT..." lead-in left out once the gift is given
+     * (the "GAVE" line says it). Records that still do not fit are left off (the game pages them).
+     */
     fun ops(c: WinsContent): List<WinsOp> {
+        val given = c.garden.size > 2 && c.garden.last().at == WinsPage.GENERIC_WIN
+        val tries = listOf(Triple(true, c.garden, 0), Triple(false, c.garden, 1)) + if (given) listOf(Triple(false, c.garden.drop(1), 2)) else emptyList()
+        var best: Pair<List<WinsOp>, Int>? = null
+        for ((anchored, garden, _) in tries) {
+            val r = place(c, anchored, garden)
+            best = r
+            if (r.second == 0) break
+        }
+        return best!!.first
+    }
+
+    /** One try: the draw list, and how many STATISTICS lines did not fit. [anchored] keeps each section at the mock's row or lower. */
+    private fun place(c: WinsContent, anchored: Boolean, garden: List<WinsLine>): Pair<List<WinsOp>, Int> {
         val out = ArrayList<WinsOp>()
+        fun at(mockY: Int, flowY: Int) = if (anchored) maxOf(mockY, flowY) else flowY
         fun section(x: Int, y: Int, icon: Int, heading: String, lines: List<WinsLine>, empty: String): Int {
             out += WinsOp.Heading(x, y, icon, heading)
             val shown = lines.ifEmpty { listOf(WinsLine(empty, WinsLine.Kind.EMPTY)) }
@@ -224,34 +245,24 @@ object WinsLayout {
             if (value != null) out += WinsOp.Text(RIGHT - 8 * value.length, yy, value, null)
         }
 
+        // WINS sits beside the cartridge (34 px tall from row 34), so GARDEN never starts above the cartridge's foot.
         val winsEnd = section(WINS_X, WINS_Y, ICON_WINS, c.headings[0], c.awards, c.emptyLines[0])
-        // GARDEN: when the page is too full for even one STATISTICS line, the "TO GIVE A GIFT..." lead-in goes first (the goal itself stays).
-        var garden = c.garden
-        fun statsYFor(g: List<WinsLine>): Int {
-            val gardenY = maxOf(GARDEN_Y, winsEnd + 4)
-            val gardenEnd = gardenY + HEAD_H + maxOf(1, g.size) * LINE_H
-            val timeY = maxOf(TIME_Y, gardenEnd + 6)
-            return maxOf(STATS_Y, timeY + HEAD_H + (c.time?.size ?: 1) * LINE_H + 4)
-        }
-        if (statsYFor(garden) + HEAD_H + LINE_H > BOTTOM && garden.size > 2) garden = garden.drop(1)
-
-        val gardenY = maxOf(GARDEN_Y, winsEnd + 4)
+        val gardenY = at(GARDEN_Y, maxOf(winsEnd + 4, CART_FOOT + 4))
         val gardenEnd = section(LEFT, gardenY, ICON_GARDEN, c.headings[1], garden, c.emptyLines[1])
-        val timeY = maxOf(TIME_Y, gardenEnd + 6)
+        val timeY = at(TIME_Y, gardenEnd + 6)
         out += WinsOp.Heading(LEFT, timeY, ICON_TIME, c.headings[2])
         val timeEnd = if (c.time != null) { rows(timeY + HEAD_H, c.time); timeY + HEAD_H + c.time.size * LINE_H }
             else { out += WinsOp.Text(LEFT, timeY + HEAD_H, c.emptyLines[2], UfoColors.DIM); timeY + HEAD_H + LINE_H }
-        val statsY = maxOf(STATS_Y, timeEnd + 4)
-        if (statsY + 9 > BOTTOM) return out // no room left for the heading: the page ends with TIME SPENT
+        val statsY = at(STATS_Y, timeEnd + 4)
+        val wanted = if (c.stats.isEmpty()) listOf(c.emptyLines[3] to null) else statLines(c.stats)
+        if (statsY + HEAD_H + 8 > BOTTOM) return out to wanted.size // no room for the heading and a line: the page ends with TIME SPENT
         out += WinsOp.Heading(LEFT, statsY, ICON_STATS, c.headings[3])
-        val room = ((BOTTOM - (statsY + HEAD_H)) / LINE_H).coerceAtLeast(0)
-        if (c.stats.isEmpty()) { if (room > 0) out += WinsOp.Text(LEFT, statsY + HEAD_H, c.emptyLines[3], UfoColors.DIM) }
-        else {
-            // Whole records only: a label is never left without its value.
-            var lines = statLines(c.stats).take(room)
-            if (lines.isNotEmpty() && lines.last().second == null) lines = lines.dropLast(1)
-            rows(statsY + HEAD_H, lines)
-        }
-        return out
+        val room = (BOTTOM - 8 - (statsY + HEAD_H)) / LINE_H + 1
+        if (c.stats.isEmpty()) { out += WinsOp.Text(LEFT, statsY + HEAD_H, c.emptyLines[3], UfoColors.DIM); return out to 0 }
+        // Whole records only: a label is never left without its value.
+        var lines = wanted.take(room)
+        if (lines.isNotEmpty() && lines.last().second == null) lines = lines.dropLast(1)
+        rows(statsY + HEAD_H, lines)
+        return out to wanted.size - lines.size
     }
 }

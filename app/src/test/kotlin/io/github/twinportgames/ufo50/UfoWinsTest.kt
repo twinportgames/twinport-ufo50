@@ -150,15 +150,27 @@ class UfoWinsTest {
         assertEquals(198, text(ops, "-NO RECORD-").y)
     }
 
-    @Test fun aFullerPagePushesTheSectionsDownAndStaysInsideThePanel() {
+    @Test fun aFullPageClosesUpToShowEveryRecord() {
+        // Gold won, the gift given, two records: the mock's rows hold one record, so GARDEN gives up its lead-in (the GAVE line says it).
         val ops = WinsLayout.ops(WinsPage.build(source(afterGold)))
-        // The gift line is a third GARDEN line: TIME SPENT and STATISTICS move down by one line, and one record still fits.
-        assertEquals(130, text(ops, "@ GAVE TRAPDOOR").y)
-        assertEquals(146, heading(ops, "TIME SPENT").y); assertEquals(194, heading(ops, "STATISTICS").y)
-        assertEquals(WinsOp.Text(14, 208, "ROOMS SEEN:", null), text(ops, "ROOMS SEEN:"))
-        assertEquals(WinsOp.Text(306 - 16, 208, "12", null), text(ops, "12"))
-        assertTrue(ops.filterIsInstance<WinsOp.Text>().none { it.text == "ITEMS FOUND:" })
+        assertTrue(ops.filterIsInstance<WinsOp.Text>().none { it.text == "TO GIVE A @ GIFT..." })
+        assertEquals(110, text(ops, "VISIT AT LEAST 25 ROOMS").y); assertEquals(120, text(ops, "@ GAVE TRAPDOOR").y)
+        assertEquals(136, heading(ops, "TIME SPENT").y); assertEquals(184, heading(ops, "STATISTICS").y)
+        assertEquals(WinsOp.Text(14, 198, "ROOMS SEEN:", null), text(ops, "ROOMS SEEN:"))
+        assertEquals(WinsOp.Text(306 - 16, 198, "12", null), text(ops, "12"))
         assertInside(ops)
+    }
+
+    @Test fun beforeGoldTheSpareRowsGoToTheRecords() {
+        // Two WINS lines leave rows free: with more records than the mock's page holds, the sections close up and all of them show.
+        val ops = WinsLayout.ops(WinsPage.build(source(beforeGold + mapOf("game0_detailValue140" to "12", "game0_detailValue240" to "3"))))
+        assertEquals(74, heading(ops, "GARDEN").y) // right under the cartridge and the gold goal
+        assertEquals(WinsOp.Text(14, 176, "ROOMS SEEN:", null), text(ops, "ROOMS SEEN:"))
+        assertEquals(WinsOp.Text(14, 186, "ITEMS FOUND:", null), text(ops, "ITEMS FOUND:"))
+        assertInside(ops)
+        // One record fits the mock's page as it is: nothing moves.
+        val one = WinsLayout.ops(WinsPage.build(source(beforeGold + mapOf("game0_detailValue140" to "12"))))
+        assertEquals(96, heading(one, "GARDEN").y); assertEquals(198, text(one, "ROOMS SEEN:").y)
     }
 
     @Test fun nothingEverLeavesThePanel() {
