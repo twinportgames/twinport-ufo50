@@ -235,10 +235,45 @@ class ControlTextTest {
     @org.junit.Test fun dpadAndStartAreIconsToo() {
         assertEquals(listOf(ControlText.Token("", 1), ControlText.Token(" BUY MODULES", null)), ControlText.split("[D: BUY MODULES"))
         assertEquals(listOf(0, 2, 3, 13, 13), listOf("[U:", "[L:", "[R:", "[S:", "[E:").map { ControlText.split(it).single().icon })
-        assertEquals(listOf(ControlText.Token("[X: ?", null)), ControlText.split("[X: ?")) // unknown: left as text
+        // Unknown after "[": the game swallows both characters and draws nothing with a pad in use ("[e]" and "[F]" are keyboard keys).
+        assertEquals(listOf(ControlText.Token(": ?", null)), ControlText.split("[X: ?"))
+        assertEquals(listOf(ControlText.Token("PRESS  NOW", null)), ControlText.split("PRESS [F] NOW"))
     }
-    @org.junit.Test fun plain() {
-        assertEquals(listOf(ControlText.Token("UNITS CAN SWAP.", null)), ControlText.split("UNITS CAN SWAP."))
+    private fun icons(line: String) = ControlText.split(line).map { it.icon ?: it.text }
+    @org.junit.Test fun aTokenNeedsNoColon() {
+        // Paint Chase (user bug 2026-12-24): only the token in front of the colon became an icon.
+        assertEquals(listOf<Any>(0, "/", 1, "/", 2, "/", 3, " TURN / BRAKE"), icons("[U/[D/[L/[R: TURN / BRAKE"))
+        assertEquals(listOf<Any>(1, 3, "/", 1, 2, " DODGE"), icons("[D[R/[D[L: DODGE"))
+        assertEquals(listOf<Any>(6, "+", 4, " SPIN ATTACK"), icons("[1+[2: SPIN ATTACK"))
+        assertEquals(listOf<Any>(4, " IN AIR: GRAVITY FLIP"), icons("[2 IN AIR: GRAVITY FLIP"))
+        assertEquals(listOf<Any>("DBL TAP ", 2, "/", 3, " RUN"), icons("DBL TAP [L/[R: RUN"))
+    }
+    @org.junit.Test fun bracketedAndBracedTokens() {
+        assertEquals(listOf<Any>("PRESS ", 1, " + ", 6, " TO BREAK FLOOR."), icons("PRESS {D} + [1] TO BREAK FLOOR."))
+        assertEquals(listOf<Any>("TAKE {0}"), icons("TAKE {0}")) // a number placeholder, not an input
+        assertEquals(listOf<Any>("DAY {}:"), icons("DAY {}:"))
+    }
+    @org.junit.Test fun everyTokenInTheGamesTextIsAnIcon() {
+        val rows = javaClass.getResourceAsStream("/ufo50-input-tokens.tsv")!!.bufferedReader().readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('\t') }
+        assertEquals(25, rows.size)
+        for ((token, frame) in rows) for (line in listOf(token, "HOLD $token", "$token MOVE", "A$token/${token}B")) {
+            val parts = ControlText.split(line)
+            assertEquals("$line: icons", List(if (line.startsWith("A")) 2 else 1) { frame.toInt() }, parts.mapNotNull { it.icon })
+            for (t in parts) assertTrue("$line: raw token text '${t.text}'", t.text.none { it in "[]{}" })
+        }
+    }
+    @org.junit.Test fun layoutPutsDpadIconsSideBySide() {
+        // In a chain an icon takes the game's own 8 pixels; the last one, in front of the label, the companion's 18.
+        val got = ControlText.layout("[U/[D/[L/[R: TURN", 20)
+        assertEquals(listOf(20 to 0, 36 to 1, 52 to 2, 68 to 3), got.filter { it.icon != null }.map { it.x to it.icon })
+        assertEquals(listOf(28 to "/", 44 to "/", 60 to "/", 86 to " TURN"), got.filter { it.icon == null }.map { it.x to it.text })
+        assertEquals(3 * 16 + 18 + 5 * 8, ControlText.width("[U/[D/[L/[R: TURN"))
+    }
+    @org.junit.Test fun aSingleIconKeepsItsSpacing() {
+        assertEquals(listOf(ControlText.Piece(20, "", 4), ControlText.Piece(38, " JUMP", null)), ControlText.layout("[2: JUMP", 20))
+        assertEquals(listOf(ControlText.Piece(20, "HOLD ", null), ControlText.Piece(60, "", 6), ControlText.Piece(78, " SACRIFICE", null)), ControlText.layout("HOLD [1: SACRIFICE", 20))
+        assertEquals(listOf(20, 28, 36), ControlText.layout("[D[R/", 20).map { it.x }) // two icons side by side
+        assertEquals(18, ControlText.width("[S"))
     }
 }
 
