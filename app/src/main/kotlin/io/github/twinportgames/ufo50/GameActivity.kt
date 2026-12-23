@@ -89,6 +89,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
             override fun dataWinPath() = File(paths.readManifest()?.dir ?: "", "data.win").path
             override fun moveHubCursor(iconId: Int) { runner?.setGlobalReal(HubProbe.CURSOR, iconId.toDouble()) }
             override fun gameText(iconId: Int) = runner?.gameText(iconId)
+            override fun winsText(iconId: Int) = runner?.winsText(iconId, WinsPage.GAME_KEYS, WinsPage.HUB_KEYS)
+            override fun savesDir() = paths.activeSlotDir
             override fun padLayout() = padInUse()
         }
     }

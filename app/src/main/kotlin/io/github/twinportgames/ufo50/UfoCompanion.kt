@@ -21,13 +21,17 @@ interface CompanionHost {
     fun moveHubCursor(iconId: Int)
     /** The game's own text for hub game [iconId], or null until it has been read. */
     fun gameText(iconId: Int): GameText?
+    /** The game's own words for the WINS tab of hub game [iconId], or null until read. */
+    fun winsText(iconId: Int): io.github.twinportgames.ufo50.engine.WinsText?
+    /** The folder the game writes its profile saves into. */
+    fun savesDir(): java.io.File
     /** The button layout of the pad in use (the last one that sent input, else the first one connected), or null when there is none. */
     fun padLayout(): io.github.twinportgames.buttons.ButtonLayout?
 }
 
 /**
- * The companion screen (touch-only, ADR 0015): one native 320x240 canvas at a whole-number scale (ADR 0012) with three tabs, INFO,
- * CONTROLS and SHELF, in the game's own art read at run time. There is no PAUSE button and no FPS button: the FPS counter is shown
+ * The companion screen (touch-only, ADR 0015): one native 320x240 canvas at a whole-number scale (ADR 0012) with four tabs, INFO,
+ * WINS, CONTROLS and SHELF, in the game's own art read at run time. There is no PAUSE button and no FPS button: the FPS counter is shown
  * as part of the layout when the launcher's FPS option is on. The controller always drives the game.
  */
 class UfoCompanion(context: Context, private val host: CompanionHost) {
@@ -42,6 +46,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private var played: BooleanArray? = null
     private var pad: io.github.twinportgames.buttons.ButtonLayout? = null
     private var joyType: Int? = null     // the game's own pad icon set, once read
+    private var profile: Int? = null     // global.currFile: which save file is the player's
+    private val save = SaveFile()
 
     private val v = CompanionView(context)
     val view: View get() = v
@@ -56,6 +62,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
         pad = host.padLayout()
+        profile = HubProbe.profile(s.globals)
+        if (tab == Tab.WINS && hub.up) profile?.let { save.refresh(java.io.File(host.savesDir(), UfoSave.fileName(it))) }
         s.arrays.getOrNull(0)?.takeIf { !it.isNaN() }?.let { joyType = it.toInt() }
         orderDebounce.offer(hub.order?.ids)?.let { ids ->
             // A new sort or filter: the visible set, centred on the hub's own selection in one step (no slide from the old place).
@@ -86,6 +94,13 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     }
     private var preloadNext = 0
 
+    /** The WINS tab's lines for [game], from the game's own words and the profile's save as it is on disk now; null until the words are read. */
+    private fun winsContent(game: Int): WinsContent? {
+        val t = host.winsText(card.iconId(game)) ?: return null
+        return wins.get(t, save.values, save.version) { WinsPage.build(WinsSource(t.gameId, save.values, t.game, t.hub, t.giftName)) }
+    }
+    private val wins = WinsCache()
+
     private inner class CompanionView(context: Context) : NativeView(context, NativeFit.COMP_W, NativeFit.COMP_H) {
         private var last = 0L
         private var running = false
@@ -104,11 +119,17 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType, cardKnown = card.known))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType, cardKnown = card.known,
+                wins = if (tab == Tab.WINS && hub.up) winsContent(shownGame) else null))
         }
 
         override fun onHit(id: Int) {
-            if (id in UfoLayout.ID_TAB until UfoLayout.ID_TAB + Tab.values().size) { tab = Tab.values()[id - UfoLayout.ID_TAB]; invalidate(); kick() }
+            if (id in UfoLayout.ID_TAB until UfoLayout.ID_TAB + Tab.values().size) {
+                tab = Tab.values()[id - UfoLayout.ID_TAB]
+                // WINS reads the save as it is now, before its first frame (no flash of an empty page).
+                if (tab == Tab.WINS) profile?.let { save.refresh(java.io.File(host.savesDir(), UfoSave.fileName(it))) }
+                invalidate(); kick()
+            }
             if (id == UfoLayout.ID_RANDOM && tab == Tab.SHELF && hub.up) rollRandom()
         }
 
@@ -156,4 +177,34 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     }
 
     private companion object { const val SHELF_TOP = 26 }
+}
+
+/**
+ * The profile's save file as last read. The game's own info panel reads the file again each time it opens, so the WINS tab does the
+ * same: [refresh] is called on every reading while the tab shows and parses only when the file's time or size changed.
+ */
+class SaveFile {
+    var values: Map<String, String> = emptyMap(); private set
+    /** Goes up each time [values] changes, so what was built from them can be kept until then. */
+    var version = 0; private set
+    private var stamp = ""
+
+    fun refresh(file: java.io.File) {
+        val now = if (file.isFile) "${file.path}:${file.lastModified()}:${file.length()}" else "${file.path}:none"
+        if (now == stamp) return
+        stamp = now
+        values = (if (file.isFile) try { UfoSave.parse(file.readText()) } catch (e: java.io.IOException) { null } else null) ?: emptyMap()
+        version++
+    }
+}
+
+/** Keeps the last built WINS page until the game, its words or the save change (the page is drawn on every frame the shelf animates). */
+class WinsCache {
+    private var key: Any? = null
+    private var value: WinsContent? = null
+    fun get(text: Any, save: Map<String, String>, version: Int, build: () -> WinsContent): WinsContent {
+        val k = Triple(text, System.identityHashCode(save), version)
+        if (k != key) { key = k; value = build() }
+        return value!!
+    }
 }

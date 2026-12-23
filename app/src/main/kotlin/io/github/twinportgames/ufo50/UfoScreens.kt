@@ -26,6 +26,7 @@ class CompanionModel(
     val pad: io.github.twinportgames.buttons.ButtonLayout? = null, // the layout of the pad in use, null when none is known
     val joyType: Int? = null,           // the game's own pad icon set (global.joyType[0]), null when not read
     val cardKnown: Boolean = hubUp,     // the card has a game: the hub's, or the one being played (its menus included) once the hub is gone
+    val wins: WinsContent? = null,      // the WINS tab's lines for the selected game, null until read
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -184,6 +185,7 @@ object UfoScreens {
         val w = NativeFit.COMP_W; val h = NativeFit.COMP_H
         when (m.tab) {
             Tab.INFO -> info(p, a, m, w, h)
+            Tab.WINS -> wins(p, a, m, w, h)
             Tab.CONTROLS -> controls(p, a, m, w, h)
             Tab.SHELF -> shelf(p, a, m, w, h)
         }
@@ -225,6 +227,30 @@ object UfoScreens {
         if (hist != null) {
             heading(6, "HISTORY", 14, 80)
             wrap(hist.uppercase(), 36).take(11).forEachIndexed { i, l -> text(p, a.normal, 14, 94 + i * 10, l) }
+        }
+    }
+
+    /**
+     * WINS: the hub info panel's WINS, GARDEN, TIME SPENT and STATISTICS pages for the selected game, laid out by [WinsLayout] from the
+     * approved mock. The cartridge takes the hub's gold or cherry body once the game is won. Touch-only, nothing to press (ADR 0015).
+     */
+    private fun wins(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        libraryBg(p, a, w, h)
+        val t = if (m.hubUp) m.text else null
+        header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
+        panel(p, a, 4, 26, 316, 218)
+        val c = (if (m.hubUp) m.wins else null) ?: return // the game's values not read yet: the panel stays empty
+        p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), web = web(m, m.selectedGame), win = c.win), 14, 34)
+        for (op in WinsLayout.ops(c)) when (op) {
+            is WinsOp.Heading -> { p.bitmap(a.infoIcons[op.icon], op.x, op.y); text(p, a.normal, op.x + 22, op.y + 1, op.label, YELLOW) }
+            is WinsOp.Text -> {
+                var x = op.x
+                for (ch in op.text) {
+                    val icon = when { ch == '*' && op.star != 0 -> op.star; ch == '@' && op.at != 0 -> op.at; else -> 0 }
+                    if (icon != 0) a.winIcons.getOrNull(icon)?.let { p.bitmap(it, x, op.y) } else a.normal.glyph(ch, op.color)?.let { p.bitmap(it, x, op.y) }
+                    x += a.normal.advance
+                }
+            }
         }
     }
 

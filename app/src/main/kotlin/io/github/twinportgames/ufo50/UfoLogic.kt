@@ -12,15 +12,16 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** The three companion tabs (user, 2026-12-20: all three options, as tabs). */
-enum class Tab(val label: String) { INFO("INFO"), CONTROLS("CONTROLS"), SHELF("SHELF") }
+/** The companion tabs (user, 2026-12-20: all three options, as tabs), and WINS between INFO and CONTROLS (richness mock, provisional pick P6). */
+enum class Tab(val label: String) { INFO("INFO"), WINS("WINS"), CONTROLS("CONTROLS"), SHELF("SHELF") }
 
 /**
- * The companion's tab strip on its 320x240 canvas, shared by drawing and touch tests: three 101x18 buttons along the bottom edge.
+ * The companion's tab strip on its 320x240 canvas, shared by drawing and touch tests: four 76x18 buttons along the bottom edge
+ * (CONTROLS, the longest label, still fits at the game's 8 px font; a fifth tab would not).
  * Every other screen element lives above [TOP_OF_STRIP].
  */
 object TabStrip {
-    const val Y0 = 222; const val Y1 = 239; const val W = 101; const val STEP = 104; const val X0 = 4
+    const val Y0 = 222; const val Y1 = 239; const val W = 76; const val STEP = 78; const val X0 = 4
     const val TOP_OF_STRIP = Y0 - 2
 
     fun x0(i: Int) = X0 + i * STEP
@@ -392,7 +393,10 @@ object HubProbe {
     const val HUB_OBJECT = "oLibrary"
     const val ICON_OBJECT = "oIcon"
     const val CURSOR = "selGame"
-    val GLOBALS = listOf(CURSOR)
+    /** global.currFile: the profile in use (1-based), which names the save file the WINS tab reads. */
+    const val PROFILE = "currFile"
+    val GLOBALS = listOf(CURSOR, PROFILE)
+    fun profile(globals: DoubleArray): Int? = globals.getOrNull(1)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.takeIf { it >= 1 }
     /** global.joyType[0]: the pad icon set the game draws for player 1 (see PadGlyphs.gameSet). */
     val ARRAYS = listOf(io.github.twinportgames.ufo50.engine.ArrayProbe("joyType", 0))
     /** Values per icon in the host's snapshot: iconID, x, y, myMonoIcon, dustedOff, excluded. */

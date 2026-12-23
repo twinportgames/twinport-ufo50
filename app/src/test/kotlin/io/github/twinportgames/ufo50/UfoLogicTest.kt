@@ -6,8 +6,9 @@ import org.junit.Test
 class TabStripTest {
     @Test fun touchesMapToTheirTab() {
         assertEquals(Tab.INFO, TabStrip.hit(10, 230))
-        assertEquals(Tab.CONTROLS, TabStrip.hit(TabStrip.x0(1) + 50, 225))
-        assertEquals(Tab.SHELF, TabStrip.hit(TabStrip.x1(2), TabStrip.Y1))
+        assertEquals(Tab.WINS, TabStrip.hit(TabStrip.x0(1) + 50, 225))
+        assertEquals(Tab.CONTROLS, TabStrip.hit(TabStrip.x0(2), 230))
+        assertEquals(Tab.SHELF, TabStrip.hit(TabStrip.x1(3), TabStrip.Y1))
         assertEquals(Tab.INFO, TabStrip.hit(TabStrip.x0(0), TabStrip.Y0))
     }
 
@@ -19,8 +20,10 @@ class TabStripTest {
     }
 
     @Test fun tabsDoNotOverlapAndFitTheCanvas() {
-        for (i in 0..1) assertTrue(TabStrip.x1(i) < TabStrip.x0(i + 1))
-        assertTrue(TabStrip.x1(2) < 320)
+        for (i in 0..2) assertTrue(TabStrip.x1(i) < TabStrip.x0(i + 1))
+        assertTrue(TabStrip.x1(3) < 320)
+        // every label fits its button at the game's 8 px font, inside the 3 px border and a pixel of air each side
+        for (t in Tab.values()) assertTrue(t.label, t.label.length * 8 <= TabStrip.W - 8)
     }
 
     @Test fun headerLayoutsFillTheWidthWithAndWithoutFps() {

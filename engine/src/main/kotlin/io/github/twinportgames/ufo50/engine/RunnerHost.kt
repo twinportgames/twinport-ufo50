@@ -39,6 +39,13 @@ data class GameText(val name: String?, val year: Int?, val description: String?,
                     val controls: List<String> = emptyList())
 
 /**
+ * The game's own words for the hub info panel's WINS, GARDEN, TIME SPENT and STATISTICS pages of one game: [gameId] is its `mGameID`
+ * (the key of its save values and of its text), [game] the wanted fields of `global.TEXT_GAME[gameId]`, [hub] those of
+ * `global.TEXT_LIBRARY`, [giftName] the garden gift's name (`oPet_Buddy.itemName[gameId]`), null when the pet object is not there.
+ */
+data class WinsText(val gameId: Int, val game: Map<String, String>, val hub: Map<String, String>, val giftName: String?)
+
+/**
  * Owns the EGL context and the single render thread, runs the Butterscotch loop and applies the queued gamepad events.
  * Everything that touches libbutterscotch happens on that thread (the native runner is not thread-safe).
  *
@@ -162,6 +169,29 @@ class RunnerHost(
         }
         Log.i(TAG, "hub text id=$id name=$name year=$year desc=${desc?.take(24)} hist=${hist?.take(24)} controls=${ctl.firstOrNull()}")
         return GameText(name, year, desc, hist, ctl)
+    }
+
+    private val winsTexts = java.util.concurrent.ConcurrentHashMap<Int, WinsText>()
+    private val winsRequested = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * The text of the info panel's WINS pages for hub game [iconId] (see [WinsText]), or null until read (the first call queues the read on
+     * the render thread). [gameKeys] and [hubKeys] name the fields wanted. Kept once the panel's headings were readable; the text only
+     * changes with the game's language.
+     */
+    fun winsText(iconId: Int, gameKeys: List<String>, hubKeys: List<String>): WinsText? {
+        winsTexts[iconId]?.let { return it }
+        if (!closed && winsRequested.add(iconId)) queue.add(Runnable {
+            val gameId = ButterscotchNative.peekGlobalArrayReal("mGameID", iconId).takeIf { !it.isNaN() }?.toInt()
+            val hub = HashMap<String, String>()
+            for (k in hubKeys) ButterscotchNative.peekGlobalStructString("TEXT_LIBRARY", k)?.let { hub[k] = it }
+            if (gameId == null || hub.isEmpty()) { winsRequested.remove(iconId); return@Runnable } // not ready yet: asked again later
+            val game = HashMap<String, String>()
+            for (k in gameKeys) ButterscotchNative.peekGlobalArrayStructString("TEXT_GAME", gameId, k)?.let { game[k] = it }
+            winsTexts[iconId] = WinsText(gameId, game, hub, ButterscotchNative.peekObjectArrayString("oPet_Buddy", "itemName", gameId))
+            Log.i(TAG, "wins text id=$iconId gameId=$gameId game=${game.size} hub=${hub.size}")
+        })
+        return null
     }
 
     fun onSurfaceResized(width: Int, height: Int) { if (!closed) exec.submit { egl.updateSize(width, height) } }
