@@ -461,28 +461,76 @@ object HubProbe {
     }
 }
 
-/** Splits a CONTROLS line of the game's text ("HOLD [1: SACRIFICE") into text runs and pad-icon tokens ("[n:"). */
+/**
+ * Splits a line of the game's text ("HOLD [1: SACRIFICE", "[U/[D/[L/[R: TURN / BRAKE") into text runs and pad icons, the way the
+ * game's own scrDrawTextInput reads it with a pad in use.
+ */
 object ControlText {
     /**
      * [icon] is the frame of the game's pad icon sprites (sJoyIcons*) that the game itself draws for the token: 0-3 the D-pad up, down,
      * left, right, 4-7 the face buttons gp_face1-4, 13 start. [PadGlyphs] turns it into the frame for the pad in use.
      */
     data class Token(val text: String, val icon: Int?)
-    private val ICON = Regex("\\[([UDLR12SE]):")
+    /** One drawn piece of a line: [x] is its left edge; an icon when [icon] is set, else [text]. */
+    data class Piece(val x: Int, val text: String, val icon: Int?)
+    /**
+     * A letter takes 8 pixels. An icon in front of its label takes 18 (the companion's spacing since rc1). An icon with something
+     * else right behind it ("[U/[D", "[1+[2", "[D[R") takes the width the game gives it (JOY_ICON_WIDTH: 8 for the D-pad and face
+     * buttons, 16 for the rest), so a chain is as tight as on the top screen.
+     */
+    const val ICON_ADVANCE = 18
+    const val CHAR_ADVANCE = 8
+    private fun gameWidth(frame: Int) = if (frame in 0..7) 8 else 16
     /**
      * The game's own reading of a token (scrDrawTextInput): entry 0-3 of its pad map for a D-pad direction, entry 4 for "1", entry 5
-     * for "2", entry 6 for start (S and E). With the game's default pad map entry 4 is gp_face3 and entry 5 is gp_face1, so "[1:" is
-     * the X of an Xbox pad and "[2:" its A. A pad map the player changed in the game is not followed.
+     * for "2", entry 6 for start (S and E). With the game's default pad map entry 4 is gp_face3 and entry 5 is gp_face1, so "[1" is
+     * the X of an Xbox pad and "[2" its A. A pad map the player changed in the game is not followed.
      */
-    private fun frame(c: Char) = when (c) { 'U' -> 0; 'D' -> 1; 'L' -> 2; 'R' -> 3; 'S', 'E' -> 13; '1' -> PadGlyphs.FACE3; else -> PadGlyphs.FACE1 }
+    private fun frame(c: Char): Int? = when (c) { 'U' -> 0; 'D' -> 1; 'L' -> 2; 'R' -> 3; 'S', 'E' -> 13; '1' -> PadGlyphs.FACE3; '2' -> PadGlyphs.FACE1; else -> null }
+    /**
+     * A token is "[" and the one character after it; nothing has to follow (user bug 2026-12-24: "[U/[D/[L/[R:" drew three of its four
+     * tokens as letters, because a colon was required). As in the game, a "]" right after it belongs to the token, and "[" with a
+     * character that names no pad button draws nothing ("[e]" and "[F]" are keyboard keys). "{U}", "{D}", "{L}" and "{R}" are the
+     * same D-pad icons: with a pad in use the game rewrites them to "[U]" and so on (only the first of each in a string, which is all
+     * its text has). Any other "{" is plain text ("{0}" is a number placeholder). The companion leaves out a colon that follows a token.
+     */
     fun split(line: String): List<Token> {
-        val out = ArrayList<Token>(); var at = 0
-        for (m in ICON.findAll(line)) {
-            if (m.range.first > at) out.add(Token(line.substring(at, m.range.first), null))
-            out.add(Token("", frame(m.groupValues[1][0]))); at = m.range.last + 1
+        val out = ArrayList<Token>(); val run = StringBuilder(); var i = 0
+        fun flush() { if (run.isNotEmpty()) { out.add(Token(run.toString(), null)); run.setLength(0) } }
+        while (i < line.length) {
+            val c = line[i]
+            val braced = c == '{' && i + 2 < line.length && line[i + 2] == '}' && line[i + 1] in "UDLR"
+            if (braced || (c == '[' && i + 1 < line.length)) {
+                val icon = frame(line[i + 1])
+                i += 2
+                if (i < line.length && line[i] == (if (braced) '}' else ']')) i++
+                if (icon != null) {
+                    flush(); out.add(Token("", icon))
+                    if (i < line.length && line[i] == ':') i++
+                }
+            } else { run.append(c); i++ }
         }
-        if (at < line.length) out.add(Token(line.substring(at), null))
+        flush()
         return out
+    }
+    /** Where each piece of [line] is drawn when the line starts at [x0]. */
+    fun layout(line: String, x0: Int): List<Piece> {
+        val tokens = split(line); var x = x0
+        return tokens.mapIndexed { i, t ->
+            Piece(x, t.text, t.icon).also {
+                val next = tokens.getOrNull(i + 1)
+                x += when {
+                    t.icon == null -> CHAR_ADVANCE * t.text.length
+                    next == null || (next.icon == null && next.text.startsWith(' ')) -> ICON_ADVANCE
+                    else -> gameWidth(t.icon)
+                }
+            }
+        }
+    }
+    /** The width of [line] as drawn: up to the end of its last piece. */
+    fun width(line: String): Int {
+        val last = layout(line, 0).lastOrNull() ?: return 0
+        return last.x + if (last.icon != null) ICON_ADVANCE else CHAR_ADVANCE * last.text.length
     }
 }
 

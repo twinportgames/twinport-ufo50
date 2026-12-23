@@ -243,17 +243,16 @@ object UfoScreens {
     }
 
     /**
-     * One CONTROLS line: the game writes a button as "[n:" in front of its label; n picks the pad icon. The icon comes from the set
+     * One CONTROLS line: the game writes a button as "[n" in its text; n picks the pad icon (ControlText). The icon comes from the set
      * that matches the pad in use (PadGlyphs), so it shows the letter printed on the button.
      */
     private fun controlLine(p: Pen, a: UfoArt, m: CompanionModel, x0: Int, y: Int, line: String) {
-        var x = x0
         val wanted = PadGlyphs.setFor(m.pad, m.joyType)
         // A set the data.win lacks: the Generic set with the game's own frame, never another set's frame number.
         val set = if (a.hasJoySet(wanted)) wanted else PadGlyphs.IconSet.GENERIC
-        for (tok in ControlText.split(line)) {
-            if (tok.icon != null) { a.joyIcon(set, PadGlyphs.frame(set, m.pad, tok.icon))?.let { p.bitmap(it, x, y - 2) }; x += 18 }
-            else { text(p, a.normal, x, y, tok.text.uppercase(), null); x += 8 * tok.text.length }
+        for (piece in ControlText.layout(line, x0)) {
+            if (piece.icon != null) a.joyIcon(set, PadGlyphs.frame(set, m.pad, piece.icon))?.let { p.bitmap(it, piece.x, y - 2) }
+            else text(p, a.normal, piece.x, y, piece.text.uppercase(), null)
         }
     }
 
