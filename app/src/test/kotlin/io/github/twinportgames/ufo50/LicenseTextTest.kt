@@ -17,11 +17,23 @@ class LicenseTextTest {
     @Test fun wrappedLinesFitTheWidth() {
         val lines = LicenseText.wrap(asset.readText(), 346)
         assertTrue(lines.size > 100)
-        for (l in lines) assertTrue("too wide: $l", PixelFont.measure(l, 1) <= 346 || !l.contains(' '))
+        for (l in lines) assertTrue("too wide: $l", PixelFont.measure(l, 1) <= 346)
     }
 
     @Test fun wrappedTextHasNoUndrawableCharacter() {
         for (l in LicenseText.wrap(asset.readText(), 346)) for (c in l) assertTrue("box for '$c'", c == ' ' || PixelFont.glyph(c).any { it.contains('#') } && PixelFont.glyph(c) !== PixelFont.glyph('\u0001'))
+    }
+
+    @Test fun hardWrappedSourceLinesAreJoinedAndRulesShortened() {
+        val t = "=====\nHEAD\n=====\n" + "word ".repeat(13).trim() + "\ncontinues here\n\nshort line\nnext short line\n"
+        val lines = LicenseText.wrap(t, 346)
+        assertTrue(lines.none { it.startsWith("=====") && it.length > 60 })
+        assertTrue("a continuation must not stand alone: $lines", lines.none { it == "continues here" })
+        assertTrue(lines.contains("short line") && lines.contains("next short line"))
+    }
+
+    @Test fun aWordWiderThanTheLineIsCut() {
+        for (l in LicenseText.wrap("x".repeat(200), 346)) assertTrue(PixelFont.measure(l, 1) <= 346)
     }
 
     @Test fun scrollStaysInsideTheText() {
