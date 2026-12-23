@@ -388,6 +388,25 @@ object UfoScreens {
         }
     }
 
+    /** The LICENSES page (assets/licenses.txt) in our own pixels: the pre-import look, [LicenseText.ROWS] lines at a time, and a bar with the controls. */
+    const val LICENSE_WIDTH = 346
+    const val LICENSE_BAR_Y = 198
+
+    fun ownLicenses(p: Pen, lines: List<String>, scroll: Int) {
+        ownBg(p, NativeFit.MAIN_W, NativeFit.MAIN_H)
+        ownPanel(p, 8, 8, 375, 194)
+        p.own(16, 13, "LICENSES", YELLOW, bold = true)
+        for (i in 0 until LicenseText.ROWS) lines.getOrNull(scroll + i)?.let { p.own(16, 26 + i * 10, it, WHITE) }
+        val more = LicenseText.maxScroll(lines.size)
+        if (more > 0) { // a thin scroll bar inside the panel's right edge
+            val track = 26..186; val h = ((track.last - track.first) * LicenseText.ROWS / lines.size).coerceAtLeast(6)
+            val y = track.first + (track.last - track.first - h) * scroll / more
+            p.rect(369, y, 370, y + h, LAVENDER)
+        }
+        ownPanel(p, 8, LICENSE_BAR_Y, 375, 213, WHITE)
+        p.ownCenter(192, 202, "UP DOWN: SCROLL   B: BACK", K)
+    }
+
     /** Before the first import, on the companion: the steps and the files needed (320x240). */
     fun ownCompanionSteps(p: Pen) {
         val w = NativeFit.COMP_W

@@ -54,6 +54,9 @@ class LauncherActivity : Activity() {
     private var version = ""
     private var fileLines: List<String> = emptyList()
     private val spin = CartridgeSpin()
+    /** The LICENSES page: the wrapped text of assets/licenses.txt while it is open (null when closed), and the first visible line. */
+    private var licenseLines: List<String>? = null
+    private var licenseScroll = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,7 +137,7 @@ class LauncherActivity : Activity() {
                     3 -> exportSaves()
                     4 -> pickSaveImport()
                     5 -> go(Page.SETTINGS)
-                    6 -> showMessage(LICENSE_LINES, true)
+                    6 -> openLicenses()
                 }
                 Page.IMPORT -> when (i) { 0 -> pickFolder(); 1 -> pickZip(); 2 -> go(Page.MAIN) }
                 Page.SETTINGS -> when (i) {
@@ -148,8 +151,20 @@ class LauncherActivity : Activity() {
 
     private fun go(p: Page) { page = p; selected = 0; confirmRemove = false; redraw() }
 
+    private fun openLicenses() {
+        val text = try { assets.open("licenses.txt").bufferedReader().use { it.readText() } } catch (e: Exception) { "LICENSE TEXT MISSING FROM THE APP." }
+        licenseLines = LicenseText.wrap(text, UfoScreens.LICENSE_WIDTH); licenseScroll = 0; redraw()
+    }
+
+    private fun scrollLicenses(delta: Int) {
+        val lines = licenseLines ?: return
+        val next = LicenseText.scrolled(licenseScroll, delta, lines.size)
+        if (next != licenseScroll) { licenseScroll = next; redraw() }
+    }
+
     private fun back() {
         when {
+            licenseLines != null -> { licenseLines = null; redraw() }
             message != null && !busy -> { message = null; redraw() }
             mode == Mode.READY && page != Page.MAIN -> go(Page.MAIN)
         }
@@ -160,6 +175,7 @@ class LauncherActivity : Activity() {
 
     /** One step up or down the list (D-pad, hat and left stick all come here); the list wraps. */
     private fun step(dir: Nav) {
+        if (licenseLines != null) { scrollLicenses(if (dir == Nav.DOWN) LicenseText.STEP else -LicenseText.STEP); return }
         if (message != null) return
         val next = LauncherNav.neighbour(items().size, selected, dir)
         if (next != selected) { selected = next; redraw() }
@@ -181,9 +197,9 @@ class LauncherActivity : Activity() {
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> step(Nav.UP)
             KeyEvent.KEYCODE_DPAD_DOWN -> step(Nav.DOWN)
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> if (e.repeatCount == 0) choose(selected)
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> if (e.repeatCount == 0) { if (licenseLines != null) back() else choose(selected) }
             KeyEvent.KEYCODE_BUTTON_B -> if (e.repeatCount == 0) back()
-            KeyEvent.KEYCODE_BACK -> { if (message != null || (mode == Mode.READY && page != Page.MAIN)) { back(); return true } }
+            KeyEvent.KEYCODE_BACK -> { if (licenseLines != null || message != null || (mode == Mode.READY && page != Page.MAIN)) { back(); return true } }
             else -> return super.onKeyDown(keyCode, e)
         }
         return true
@@ -193,6 +209,7 @@ class LauncherActivity : Activity() {
 
     private inner class LauncherView : NativeView(this@LauncherActivity, NativeFit.MAIN_W, NativeFit.MAIN_H) {
         override fun paint(p: Pen, w: Int, h: Int) {
+            licenseLines?.let { UfoScreens.ownLicenses(p, it, licenseScroll); return }
             val msg = message
             val ok = if (msg != null && messageOk) "OK" else null
             val art = UfoArtStore.art
@@ -210,6 +227,21 @@ class LauncherActivity : Activity() {
                 Mode.READY -> emptyList()
             }
             UfoScreens.ownMenu(p, sub, items(), selected, body, mode == Mode.FIRST)
+        }
+
+        private var dragY = -1
+        private var dragged = false
+
+        /** The licence page: a drag scrolls it, a tap on the bottom bar (or the touch of the last line) closes it. */
+        override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
+            if (licenseLines == null) return false
+            when (action) {
+                MotionEvent.ACTION_DOWN -> { dragY = y; dragged = false }
+                MotionEvent.ACTION_MOVE -> if (dragY >= 0 && Math.abs(y - dragY) >= 6) { dragged = true; scrollLicenses(if (y < dragY) LicenseText.STEP else -LicenseText.STEP); dragY = y }
+                MotionEvent.ACTION_UP -> { if (dragY >= 0 && !dragged && y >= UfoScreens.LICENSE_BAR_Y) back(); dragY = -1 }
+                MotionEvent.ACTION_CANCEL -> dragY = -1
+            }
+            return true
         }
 
         override fun onHit(id: Int) { selected = (id - UfoLayout.ID_ITEM).coerceIn(0, (items().size - 1).coerceAtLeast(0)); choose(selected) }
@@ -351,12 +383,6 @@ class LauncherActivity : Activity() {
     }
 
     private companion object {
-        val LICENSE_LINES = listOf(
-            "TWINPORT UFO 50 IS FREE SOFTWARE UNDER THE GNU AGPL V3.",
-            "THE RUNNER IS BUTTERSCOTCH, ALSO AGPL V3, WITH TWINPORT PATCHES.",
-            "UFO 50 IS A GAME BY MOSSMOUTH. THIS APP IS NOT AFFILIATED WITH THEM AND HOLDS NO GAME DATA: YOUR OWN FILES ARE READ ON THIS DEVICE.",
-            "SOURCE AND THE FULL NOTICE ARE IN THE TWINPORT-UFO50 REPOSITORY.",
-        )
         var debugIntentHandled = false
         const val REQ_FOLDER = 1
         const val REQ_ZIP = 2

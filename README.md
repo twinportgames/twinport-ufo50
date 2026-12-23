@@ -1,33 +1,56 @@
 # Twinport UFO 50
 
-An Android app that plays **UFO 50** (Mossmouth, GameMaker VM build) from **your own copy** of the game, using the [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner. Part of the Twinport series. Structure and import code come from `twinport-zeroranger`.
+Twinport UFO 50 plays **UFO 50** (Mossmouth) on Android from **your own copy** of the game. It runs the game with the open-source [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner, with native gamepad support, and shows a touch-only companion screen (INFO, CONTROLS, SHELF) on dual-screen handhelds such as the Retroid Pocket Duo. It is part of the Twinport series of Android ports.
 
-**Status: spike.** Boots to the hub and plays Barbuta at 59 FPS on the Retroid Pocket Duo (debug build). Local repo only.
+The app contains no game data. The game comes from your own Steam install and never leaves your device. The app has no network access, ads, billing, analytics or updater, and its only permission is `REORDER_TASKS` (it keeps its game window in front of the handheld's launcher).
 
-- Package `io.github.twinportgames.ufo50`, arm64 only, Android 11 or newer (minSdk 30).
-- Licence: **AGPL-3.0** (see `LICENSE` and `NOTICE`); the full source of every build is this repository plus `patches/butterscotch/`.
-- **No game data is included or published.** You import the game from your own Steam install. No network permission, ads, billing, analytics or updater.
+*UFO 50 is a game by Mossmouth. This project is not affiliated with or endorsed by Mossmouth or Butterscotch. Please buy the game.*
 
-## Importing your game
+## Install
 
-In the app tap **IMPORT FOLDER** (the Steam folder that holds `data.win`) or **IMPORT ZIP**. Copied: `data.win`, `options.ini`, `audiogroup*.dat`, and the `textures`, `ext` and `fonts` folders with their structure (about 480 MB). Not copied: Windows programs, `steamapps`, `SAVEDATA`. Every file is hashed while read and again from disk; **VERIFY FILES** re-checks later.
+[![Add Twinport UFO 50 to Obtainium](docs/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522io.github.twinportgames.ufo50%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Ftwinportgames%252Ftwinport-ufo50%2522%252C%2522author%2522%253A%2522twinportgames%2522%252C%2522name%2522%253A%2522Twinport%2520UFO%252050%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522%255Etwinport%255C%255C%255C%255C-ufo50-%255B0-9%255D%255B0-9.%255D%252A%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)
 
-Debug builds also take `--es import_dir <folder>` (a staged install on the device; `scripts/push-staging.sh`).
+Or download `twinport-ufo50-0.1.0.apk` from the [releases page](https://github.com/twinportgames/twinport-ufo50/releases) and install it. Releases are signed with one Twinport key, so each one installs over the last and keeps your saves. There is no in-app updater yet: use Obtainium, or install the new APK over the old one.
+
+Requirements: an arm64 Android device, Android 11 or newer. Tested on the Retroid Pocket Duo.
+
+## You need your own Steam copy
+
+The app contains no game data. You need your own copy of UFO 50 on Steam: Steam app 1147860, the Windows build.
+
+1. Get the game's folder from your PC (the one that holds `data.win`) onto the device, as a folder or a zip. Put it somewhere the Android file picker can open, such as `Download` or a new folder on the SD card.
+2. Open the app and tap **IMPORT FOLDER** (pick the folder that contains `data.win`) or **IMPORT ZIP**.
+3. The app copies `data.win`, `options.ini`, the `audiogroup*.dat` sound banks and the `textures`, `ext` and `fonts` folders (about 480 MB). Windows programs and the `steamapps` folder are never copied.
+4. Every file is hashed while it is read and again from disk; if anything is wrong the import stops. **VERIFY FILES** in the launcher re-checks later.
+5. Tap **PLAY**.
+
+About 480 MB of free space is needed for the game data (it goes to the SD card when there is one). Saves, settings and notes live in the app's private storage: **EXPORT SAVES** in the launcher writes them to a zip, **IMPORT SAVES** restores one.
 
 ## Playing
 
-Controller goes to the game as a real gamepad (ADR 0014). Android Back opens the in-app menu (Resume, Settings, Save export, Quit). Companion screen: a placeholder (PAUSE, FPS); its design is not decided.
+- **Controller:** passed to the game as a real gamepad, so UFO 50 shows its own controller prompts (ADR 0014). In the launcher the D-pad and the left stick move up and down the lists (wrapping), A chooses and B goes back; touch works too.
+- **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game.
+- **Companion screen** (second display, touch only): three tabs: SHELF (the cartridges, which you can scroll and flick, with a RANDOM button), and INFO and CONTROLS for the cartridge you are on. It shows only what the game itself would show. In the launcher the second screen shows the logo and a cartridge you can spin. Everything is drawn from your own game files at run time.
+- **Single screen:** everything works with one display; the companion becomes a drawer over the game.
+- **Settings:** an optional FPS counter. **REMOVE GAME DATA** keeps your saves.
 
 ## Building
 
-`scripts/build.sh` (runs the unit tests, then `assembleDebug`). Needs the Twinport toolchains directory (JDK 17, Android SDK, NDK 27.2).
-
-## Duo checks
-
-- Duo check: the launcher's left stick (and the D-pad) moves up and down every list (MAIN, IMPORT, SETTINGS and the first-run list), wrapping at the ends, one step per push with no repeat while held; left and right do nothing; A chooses, B goes back; the first item is focused when a page opens. After import the game's own logo (`sUFO50`) shows on the MAIN page; before import the app's text title. The companion screen stays touch only (ADR 0015): the stick does not move anything there.
+`scripts/build.sh` runs the unit tests, then `assembleDebug`. Needs the Twinport toolchains directory (JDK 17, Android SDK, NDK 27.2). `scripts/fetch-butterscotch.sh` fetches Butterscotch at the commit named in `NOTICE` and applies `patches/butterscotch/`. Debug builds also take `--es import_dir <folder>` (a staged install on the device; `scripts/push-staging.sh`).
 
 ## Runner faults and the negative-index safety net
 
 - A failed requirement in the runner logs the game code that was running before it stops: code entry, self object and instance, the event's object, the bytecode offset and up to eight callers (`logs/latest.log`, tag `Requirement failed` followed by `in gml_...` / `called from ...`).
 - **Shipped builds do not abort on an array write with a negative index.** `engine/build.gradle.kts` passes `-DBS_LENIENT_NEGATIVE_ARRAY_WRITE=ON`: the first such write is logged once with the same context and skipped, later ones are skipped silently. GameMaker itself would stop the game there, so a logged skip always means a runner bug to fix; the net only keeps the player's session alive. Desktop builds leave the option off and stop at the fault.
-- `scripts/test-filter-cycle.sh` is the desktop regression test for the RC2 shelf crash. It runs the patched runner headless against your own `data.win` (nothing from the game enters the repo), checks that the game's random number generator never goes negative, and cycles every shelf filter in both directions with wrap-around. Cause of that crash: the runner did `& | ^ << >> ~` in 32 bits where GameMaker uses 64 (`patches/butterscotch/0030`).
+- `scripts/test-filter-cycle.sh` is the desktop regression test for the shelf crash seen in RC2. It runs the patched runner headless against your own `data.win` (nothing from the game enters the repo), checks that the game's random number generator never goes negative, and cycles every shelf filter in both directions with wrap-around. Cause of that crash: the runner did `& | ^ << >> ~` in 32 bits where GameMaker uses 64 (`patches/butterscotch/0030`).
+
+## Licences in the app
+
+The app is licensed under the **GNU Affero General Public License, version 3** (see `LICENSE`), because Butterscotch is. The complete corresponding source is this repository plus the Butterscotch commit named in `NOTICE`; `scripts/fetch-butterscotch.sh` fetches it and applies `patches/butterscotch/`. The licence texts of the third-party code inside the app are shown in the launcher under **LICENSES** and are in `app/src/main/assets/licenses.txt`.
+
+## Credits
+
+- **UFO 50** by Mossmouth (not included).
+- **Butterscotch** by the Butterscotch authors, the GameMaker runner this app is built on (AGPL-3.0). Our patches to it are in `patches/butterscotch/`.
+- The "Get it on Obtainium" badge (`docs/badge_obtainium.png`) is from [Obtainium](https://github.com/ImranR98/Obtainium) by ImranR98 and contributors, GPL-3.0, unmodified. This project is not affiliated with Obtainium.
+- Twinport: the app, the launcher, the import and save tools, the companion screens and the pixel font (original work).

@@ -43,7 +43,7 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0016  working_directory is the save folder (a GameMaker game may build its save paths from it, so its saves land in the app's save
         folder, which the launcher exports and imports, and not beside the game files on the SD card)
 
-Patches 0017 to 0029 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
+Patches 0017 to 0032 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
 
   0017  json_parse accepts a trailing comma in objects and arrays (as GameMaker does)
   0018  appkit: the headless window is transparent, off-screen and excluded from cycling (host test runs only)
@@ -59,13 +59,19 @@ Patches 0017 to 0029 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
   0027  android: host queries for a ds_map string, a global array string and a variable of every instance of an object (the game's text table, titles and the hub's icons, for the companion)
   0028  android: host query for a string field of a struct held in a global (global.TEXT_META, the game's INFO and CONTROLS text)
   0029  android: the every-instance query reads bool and int64 variables too (the hub icons' played flag)
+  0030  Bitwise operators work on 64-bit integers, as in GameMaker (& | ^ << >> ~ were done in 32 bits, so a game's own random number
+        generator built from them returned negative numbers; operands typed int32 on both sides keep 32-bit wrap-around)
+  0031  Requirement failures name the game code that was running (before abort() the VM logs the code entry, its self instance and
+        object, the event's object, the bytecode offset and up to eight callers; the hook is a weak symbol)
+  0032  Option BS_LENIENT_NEGATIVE_ARRAY_WRITE: a negative-index array write is logged once and skipped (off by default, so desktop
+        runs and tests still stop at the fault; the shipped build turns it on)
 
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
 Void Stranger app's host queries and script_execute fix, carried unchanged; 0010 is the ZR1 patch; 0011 to 0016 are new here.
 
 Files in this repository derived from the Butterscotch Android frontend (src/android/frontend, AGPL-3.0):
-  engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/EglHost.kt      (from ButterscotchEGL.kt)
-  engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/GamepadRouter.kt (from GamepadRouter.kt)
+  engine/src/main/kotlin/io/github/twinportgames/ufo50/engine/EglHost.kt      (from ButterscotchEGL.kt)
+  engine/src/main/kotlin/io/github/twinportgames/ufo50/engine/GamepadRouter.kt (from GamepadRouter.kt)
   engine/src/main/kotlin/net/perfectdreams/butterscotch/android/ButterscotchNative.kt (the JNI class: its package and name
       are fixed by the native library; only the entry points this app uses are declared)
 None of the stock frontend's ads, billing, analytics, updater or network API code is included.
