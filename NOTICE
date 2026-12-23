@@ -69,6 +69,7 @@ Patches 0017 to 0034 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
         audio_group_is_loaded(N) is true only for a group that is loaded; a game that loads one music group on demand now starts)
   0034  BS_AUDIO_DEVICE=null: the real audio backend on a null device, also when headless (silent, real-time, same group loading as
         on a device; for desktop regression tests)
+  0035  ds_list_set past the end pads the list with 0, as in GameMaker (it grew the list with undefined entries)
 
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
 Void Stranger app's host queries and script_execute fix, carried unchanged; 0010 is the ZR1 patch; 0011 to 0016 are new here.
