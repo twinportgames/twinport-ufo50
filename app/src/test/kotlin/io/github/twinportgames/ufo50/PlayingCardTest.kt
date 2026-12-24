@@ -194,6 +194,16 @@ class PlayingCardTest {
         h.filter { it.x == PlayingLayout.X }.forEach { hd -> assertTrue("$hd", ops.any { (it is PlayingOp.Text && it.y == hd.y + 14) || (it is PlayingOp.Control && it.y == hd.y + 14) }) }
     }
 
+    @Test fun aCardTooFullForTheMocksGapsClosesUpToKeepItsRecords() {
+        // After gold: four WINS lines and three GARDEN lines. At the mock's gaps STATISTICS would not fit; closed up, its first record does.
+        val ops = PlayingLayout.ops(card(afterGold))
+        assertEquals(listOf(36, 76, 136, 184), headings(ops).filter { it.x == PlayingLayout.X }.map { it.y })
+        val t = texts(ops)
+        assertEquals(198, t.single { it.text == "ROOMS SEEN" }.y)
+        assertFalse("the second record has no room", t.any { it.text == "ITEMS FOUND" })
+        assertTrue(t.all { it.y + 8 <= PlayingLayout.BOTTOM })
+    }
+
     @Test fun aLongRecordTakesTwoLinesWithItsValueRightAligned() {
         val g = game + ("detail_1" to "ROOMS SEEN IN ONE RUN")
         val save = beforeGold + ("game0_detailValue140" to "1234")

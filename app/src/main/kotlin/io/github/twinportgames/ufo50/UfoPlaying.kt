@@ -56,16 +56,19 @@ sealed class PlayingOp {
 
 /**
  * Where everything goes on the 320x240 canvas. The mock's save (two control lines, a two-line goal each) lands on the mock's pixels; a
- * fuller card flows down in the same steps. What does not fit above the panel's border is left out from the bottom up, whole sections
- * and whole records only: STATISTICS first, since every record is on the WINS tab.
+ * fuller card flows down in the same steps, and closes its sections up ([TIGHT_GAP]) when that is what makes everything fit. What still
+ * does not fit above the panel's border is left out from the bottom up, whole goal sections and whole records only: STATISTICS
+ * first, since every record is on the WINS tab.
  */
 object PlayingLayout {
     const val LEFT = 14; const val X = 118; const val RIGHT = 306
     const val CHARS = (RIGHT - X) / 8                  // 23
-    const val TOP = 36; const val BOTTOM = 218
+    const val TOP = 36
+    /** No text below this row: the panel's bottom border is drawn under it. */
+    const val BOTTOM = 212
     const val CART_SCALE = 3
     const val SESSION_Y = 146; const val TOTAL_Y = 176; const val PLAYS_Y = 200; const val PLAYS_X = 70
-    const val HEAD_H = 14; const val LINE_H = 10; const val CONTROL_H = 12; const val SECTION_GAP = 18; const val GROUP_GAP = 2
+    const val HEAD_H = 14; const val LINE_H = 10; const val CONTROL_H = 12; const val SECTION_GAP = 18; const val TIGHT_GAP = 14; const val GROUP_GAP = 2
     const val ICON_CONTROLS = 1; const val ICON_SESSION = 2; const val ICON_STATS = 3; const val ICON_WINS = 4; const val ICON_GARDEN = 5
 
     private fun color(kind: WinsLine.Kind): Int? = when (kind) {
@@ -119,6 +122,12 @@ object PlayingLayout {
     }
 
     fun ops(c: PlayingContent): List<PlayingOp> {
+        val roomy = flow(c, SECTION_GAP)
+        return if (roomy.second) roomy.first else flow(c, TIGHT_GAP).first
+    }
+
+    /** The card with [sectionGap] rows from a section's last line to the next heading; the flag says that nothing was left out. */
+    private fun flow(c: PlayingContent, sectionGap: Int): Pair<List<PlayingOp>, Boolean> {
         val out = ArrayList<PlayingOp>()
         out += PlayingOp.Cart(LEFT, TOP, CART_SCALE, c.win)
         out += PlayingOp.Heading(LEFT, SESSION_Y, ICON_SESSION, PlayingCard.SESSION)
@@ -131,42 +140,41 @@ object PlayingLayout {
         if (controls.isNotEmpty()) {
             out += PlayingOp.Heading(X, y, ICON_CONTROLS, c.controlsHead)
             controls.forEachIndexed { i, l -> out += PlayingOp.Control(X, y + HEAD_H + i * CONTROL_H, l) }
-            y += HEAD_H + (controls.size - 1) * CONTROL_H + SECTION_GAP
+            y += HEAD_H + (controls.size - 1) * CONTROL_H + sectionGap
         }
-        val w = c.wins ?: return out
+        val w = c.wins ?: return out to true
 
-        /** A goal section; returns false when not even its heading and first line fit. Lines past the panel are left out. */
+        /** A goal section, whole or not at all (a lead-in is never left without its goal); false when it does not fit. */
         fun section(icon: Int, heading: String, lines: List<WinsLine>, empty: String): Boolean {
-            if (!fits(y + HEAD_H)) return false
-            out += PlayingOp.Heading(X, y, icon, heading)
             val shown = lines.ifEmpty { listOf(WinsLine(empty, WinsLine.Kind.EMPTY)) }
-            var gap = 0; var lastY = y + HEAD_H
-            shown.forEachIndexed { i, l ->
+            var gap = 0
+            val rows = shown.mapIndexed { i, l ->
                 if (i > 0 && l.kind == WinsLine.Kind.CHERRY && shown[i - 1].kind == WinsLine.Kind.GOLD) gap += GROUP_GAP
-                val ly = y + HEAD_H + i * LINE_H + gap
-                if (fits(ly)) { out += PlayingOp.Text(X, ly, l.text.take(CHARS), color(l.kind), l.star, l.at); lastY = ly }
+                PlayingOp.Text(X, y + HEAD_H + i * LINE_H + gap, l.text.take(CHARS), color(l.kind), l.star, l.at)
             }
-            y = lastY + SECTION_GAP
+            if (!fits(rows.last().y)) return false
+            out += PlayingOp.Heading(X, y, icon, heading); out += rows
+            y = rows.last().y + sectionGap
             return true
         }
-        if (!section(ICON_WINS, w.headings[0], w.awards, w.emptyLines[0])) return out
-        if (!section(ICON_GARDEN, w.headings[1], w.garden, w.emptyLines[1])) return out
+        if (!section(ICON_WINS, w.headings[0], w.awards, w.emptyLines[0])) return out to false
+        if (!section(ICON_GARDEN, w.headings[1], w.garden, w.emptyLines[1])) return out to false
 
         // STATISTICS: whole records only; without room for one, no heading either. No records: the game's own empty line.
         val rows = statRows(c.stats)
         val first = rows.firstOrNull()?.size ?: 1
-        if (!fits(y + HEAD_H + (first - 1) * LINE_H)) return out
+        if (!fits(y + HEAD_H + (first - 1) * LINE_H)) return out to false
         out += PlayingOp.Heading(X, y, ICON_STATS, w.headings[3])
         var ry = y + HEAD_H
-        if (rows.isEmpty()) { out += PlayingOp.Text(X, ry, w.emptyLines[3].take(CHARS), UfoColors.DIM); return out }
+        if (rows.isEmpty()) { out += PlayingOp.Text(X, ry, w.emptyLines[3].take(CHARS), UfoColors.DIM); return out to true }
         for (record in rows) {
-            if (!fits(ry + (record.size - 1) * LINE_H)) break
+            if (!fits(ry + (record.size - 1) * LINE_H)) return out to false
             for ((label, value) in record) {
                 if (label.isNotEmpty()) out += PlayingOp.Text(X, ry, label, null)
                 if (value != null) out += PlayingOp.Text(RIGHT - 8 * value.length, ry, value, null)
                 ry += LINE_H
             }
         }
-        return out
+        return out to true
     }
 }
