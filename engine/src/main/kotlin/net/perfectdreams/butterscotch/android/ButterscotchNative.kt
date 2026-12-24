@@ -70,10 +70,10 @@ object ButterscotchNative {
     /** Twinport (patch 0027): one string element of a global 1D array (global.mGameTitle), or null. */
     external fun peekGlobalArrayString(varName: String, index: Int): String?
 
-    /** Twinport (patch 0034): one string field of a struct held in an element of a global array (global.TEXT_GAME[40].gold_goal), or null. */
+    /** Twinport (patch 0036): one string field of a struct held in an element of a global array (global.TEXT_GAME[40].gold_goal), or null. */
     external fun peekGlobalArrayStructString(varName: String, index: Int, field: String): String?
 
-    /** Twinport (patch 0034): one string element of an array variable of an object's first live instance (oPet_Buddy.itemName[40]), or null. */
+    /** Twinport (patch 0036): one string element of an array variable of an object's first live instance (oPet_Buddy.itemName[40]), or null. */
     external fun peekObjectArrayString(objectName: String, varName: String, index: Int): String?
 
     /** Twinport (patch 0027): a numeric variable (or the builtin x and y) of every live instance of an object, in creation order; at most 256. */
