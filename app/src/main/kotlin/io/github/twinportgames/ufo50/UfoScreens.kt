@@ -25,6 +25,7 @@ class CompanionModel(
     val die: Int = 3,                   // the face (1..6) RANDOM's die shows
     val pad: io.github.twinportgames.buttons.ButtonLayout? = null, // the layout of the pad in use, null when none is known
     val joyType: Int? = null,           // the game's own pad icon set (global.joyType[0]), null when not read
+    val cardKnown: Boolean = hubUp,     // the card has a game: the hub's, or the one being played (its menus included) once the hub is gone
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -167,7 +168,7 @@ object UfoScreens {
         val ws = HeaderLayout.widths(on); val xs = HeaderLayout.xs(on)
         infoSegment(p, a, xs[0], 4, ws[0], title)
         infoSegment(p, a, xs[1], 4, ws[1], year ?: "")
-        if (fps != null) infoSegment(p, a, xs[2], 4, ws[2], "$fps FPS", YELLOW)
+        if (fps != null) infoSegment(p, a, xs[2], 4, ws[2], fpsLabel(fps), YELLOW)
     }
 
     private fun tabs(p: Pen, a: UfoArt, sel: Tab) {
@@ -195,14 +196,25 @@ object UfoScreens {
 
     private fun number(n: Int) = "%02d".format(n + 1)
 
-    private fun title(m: CompanionModel, id: Int) = if (!m.hubUp) "" else number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
+    internal fun title(m: CompanionModel, id: Int) = if (!m.cardKnown) "" else number(id) + (m.text?.name?.let { " ${it.uppercase()}" } ?: "")
+
+    /** The FPS badge; 0 means nothing measured yet (see CompanionCard.fps). */
+    internal fun fpsLabel(fps: Int) = if (fps > 0) "$fps FPS" else "-- FPS"
+    /** The text INFO shows: the card's game, in the hub, in that game and in its menus (null before any game). */
+    internal fun infoText(m: CompanionModel) = if (m.cardKnown) m.text else null
+    /** The lines CONTROLS shows, the same way. */
+    internal fun controlLines(m: CompanionModel) = if (m.cardKnown) m.text?.controls.orEmpty() else emptyList()
+    /** The shelf has cartridges to show: a game is known and the hub's filter showed at least one. */
+    internal fun shelfShowing(m: CompanionModel) = m.shelf != null && m.cardKnown && !m.shelf.empty
+    /** RANDOM writes to the hub, so it is there only while the hub is. */
+    internal fun randomShown(m: CompanionModel) = m.hubUp && (m.shelf?.count ?: 0) > 1
 
     private fun info(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
-        val t = if (m.hubUp) m.text else null
+        val t = infoText(m)
         header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
-        if (m.hubUp) p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), web = web(m, m.selectedGame)), 14, 34)
+        if (m.cardKnown) p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), web = web(m, m.selectedGame)), 14, 34)
         var y = 36
         fun heading(icon: Int, label: String, x: Int, yy: Int) { p.bitmap(a.infoIcons[icon], x, yy); text(p, a.normal, x + 22, yy + 1, label, YELLOW) }
         val desc = t?.description; val hist = t?.history
@@ -218,10 +230,10 @@ object UfoScreens {
 
     private fun controls(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         pauseBg(p, a, w, h)
-        if (m.fps != null) { panel(p, a, 8, 8, 236, 32); textCenter(p, a.normal, 122, 16, "GAME CONTROLS"); infoSegment(p, a, 312 - HeaderLayout.FPS_W, 12, HeaderLayout.FPS_W, "${m.fps} FPS", YELLOW) }
+        if (m.fps != null) { panel(p, a, 8, 8, 236, 32); textCenter(p, a.normal, 122, 16, "GAME CONTROLS"); infoSegment(p, a, 312 - HeaderLayout.FPS_W, 12, HeaderLayout.FPS_W, fpsLabel(m.fps), YELLOW) }
         else { panel(p, a, 56, 8, 264, 32); textCenter(p, a.normal, 160, 16, "GAME CONTROLS") }
         panel(p, a, 8, 40, 312, 218)
-        val lines = if (m.hubUp) m.text?.controls.orEmpty() else emptyList()
+        val lines = controlLines(m)
         if (lines.isEmpty()) return // the game's text not read yet: the panel stays empty
         var y = 50
         for (line in lines) {
@@ -250,7 +262,7 @@ object UfoScreens {
     private fun shelf(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
         val s = m.shelf
-        val showing = s != null && m.hubUp && !s.empty // the hub is up and its filter shows at least one cartridge
+        val showing = shelfShowing(m) // the hub's last shelf, kept while its game runs
         header(p, a, if (showing) title(m, s!!.selectedId) else "", if (showing) m.text?.year?.toString() else null, m.fps)
         val plankY = 146
         p.rect(0, plankY, w - 1, plankY, WHITE); p.rect(0, plankY + 1, w - 1, plankY + 5, 0xFF7840C8.toInt()); p.rect(0, plankY + 6, w - 1, plankY + 8, K)
@@ -269,7 +281,7 @@ object UfoScreens {
         m.text?.name?.let { textCenter(p, a.tall, w / 2, plankY + 18, it.uppercase()) }
         textCenter(p, a.normal, w / 2, plankY + 44, "NO. ${number(s.selectedId)}" + (m.text?.year?.let { "  $it" } ?: ""), LAVENDER)
         p.hit(0, plankY - 34 * SHELF_SCALE - 12, w - 1, plankY + 8, UfoLayout.ID_SHELF) // the gestures go through onCanvasTouch
-        if (s.count > 1) randomButton(p, a, m.randomPressed, m.die)
+        if (randomShown(m)) randomButton(p, a, m.randomPressed, m.die)
     }
 
     /** RANDOM: an info-bar segment with a pixel die and the label; pressed, it sits 1 px lower with a yellow label. */

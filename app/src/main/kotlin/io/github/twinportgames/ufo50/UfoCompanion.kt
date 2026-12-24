@@ -34,6 +34,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val shelf = ShelfModel()
     private var tab = Tab.SHELF // the cartridges first (user, 2026-12-22); INFO and CONTROLS are a tap away
     private var hub = HubProbe.State(false, null, null, 0)
+    private val card = CompanionCard() // the game the card shows once the hub is gone (in the game and its menus)
     private var fps = 0
     private var shownGame = 0
     private val orderDebounce = OrderDebounce(3)
@@ -49,8 +50,9 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
 
     /** Called about every 200 ms with the latest values the render thread published. */
     fun onSnapshot(s: RunnerSnapshot) {
-        fps = s.fps
+        fps = card.fps(s.fps)
         hub = HubProbe.parse(s.globals, s.presence, s.icons)
+        card.offer(hub)
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
         pad = host.padLayout()
@@ -72,7 +74,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private fun show(game: Int, tries: Int = 0) {
         if (game == shownGame) { wanted = game; return }
         wanted = game
-        if (!hub.up || host.gameText(game + hub.base) != null || tries >= 30) { shownGame = game; v.invalidate(); return }
+        if (!hub.up || host.gameText(card.iconId(game)) != null || tries >= 30) { shownGame = game; v.invalidate(); return }
         v.postDelayed({ if (wanted == game) show(game, tries + 1) }, 16)
     }
     private var wanted = 0
@@ -80,7 +82,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     /** Asks for a few more games' text on every reading, so soon no step has to wait at all. Each read is queued for the render thread. */
     private fun preloadTexts() {
         var asked = 0
-        while (preloadNext < HubOrder.GAMES && asked < 2) { if (host.gameText(preloadNext + hub.base) == null) asked++; preloadNext++ }
+        while (preloadNext < HubOrder.GAMES && asked < 2) { if (host.gameText(card.iconId(preloadNext)) == null) asked++; preloadNext++ }
     }
     private var preloadNext = 0
 
@@ -102,7 +104,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(shownGame + hub.base), base = hub.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType))
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType, cardKnown = card.known))
         }
 
         override fun onHit(id: Int) {
@@ -128,7 +130,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
             if (action == MotionEvent.ACTION_DOWN) {
                 // Only a touch that starts on the shelf (not on a tab, not on the header) belongs to it.
-                shelfTouch = tab == Tab.SHELF && TabStrip.hit(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP && !RandomButton.contains(x, y)
+                // Outside the hub the shelf stays on the game being played: a tap there would swap INFO to a game that is not running.
+                shelfTouch = hub.up && tab == Tab.SHELF && TabStrip.hit(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP && !RandomButton.contains(x, y)
                 if (!shelfTouch) return false
                 shelf.down(x, tMs)
             } else {
