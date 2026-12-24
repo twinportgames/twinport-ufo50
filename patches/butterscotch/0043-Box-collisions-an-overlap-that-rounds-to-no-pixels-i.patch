@@ -1,0 +1,322 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:15:46 +0100
+Subject: [PATCH] Box collisions: an overlap that rounds to no pixels is not a
+ hit, as in GameMaker 2022.1+ (Twinport)
+
+Since GameMaker 2022.1 a test that ends on the bounding boxes rounds the edges of the overlap (floor(v + 0.5)) and
+reports no collision when left and right, or top and bottom, round to the same pixel. Butterscotch counted a rectangle
+that only touched an instance's left or top edge as a hit, and a sliver between two boxes as well.
+Seen in UFO 50's Mortol: a stone made flush against a wall on its right was pushed down through the floor by its own
+Create event (collision_rectangle(bbox_left, bbox_top, bbox_right, bbox_top + 1, wall)), and the player stopped one
+pixel short of walls on the right and of floors.
+The rule is applied where YoYo's HTML5 runner applies it (scripts/yyInstance.js, Collision_Rectangle and
+Collision_Instance) and nowhere else:
+- collision_rectangle, collision_rectangle_list and the zero-width or zero-height collision_ellipse: when no precise
+  test is asked for, or the instance's mask is an axis-aligned rectangle;
+- place_meeting, instance_place, instance_place_list, place_free, place_empty and the collision events: when both
+  masks are axis-aligned rectangles;
+- not for the point, line, circle and ellipse tests, not for precise or rotated-rectangle masks beyond the above;
+- not in collision compatibility mode (a game made before 2022.1, or with the game option set): nothing changes there.
+The native runner's behaviour is inferred from the HTML5 runner.
+Native test: tests/native/run_collision_overlap_test.sh.
+---
+ src/collision.h                            | 42 +++++++++----
+ src/collision_overlap.h                    | 45 ++++++++++++++
+ src/runner.c                               |  5 ++
+ src/vm_builtins.c                          |  8 +--
+ tests/native/collision_overlap_test.c      | 71 ++++++++++++++++++++++
+ tests/native/run_collision_overlap_test.sh |  7 +++
+ 6 files changed, 161 insertions(+), 17 deletions(-)
+ create mode 100644 src/collision_overlap.h
+ create mode 100644 tests/native/collision_overlap_test.c
+ create mode 100755 tests/native/run_collision_overlap_test.sh
+
+diff --git a/src/collision.h b/src/collision.h
+index 921b52a..a344c7f 100644
+--- a/src/collision.h
++++ b/src/collision.h
+@@ -8,6 +8,7 @@
+ #include "vm.h"
+ 
+ #include "math_compat.h"
++#include "collision_overlap.h"
+ 
+ // Checks if an instance matches a collision target.
+ // target >= INSTANCE_ID_BASE: instance ID (match specific instance)
+@@ -180,16 +181,8 @@ static inline bool Collision_obbNeedsSAT(Sprite* spr, Instance* inst) {
+     return spr != nullptr && spr->sepMasks == 2 && GMLReal_fabs(inst->imageAngle) > 0.0001;
+ }
+ 
+-static inline bool Collision_rectOverlapsInstance(Runner* runner, Instance* inst, GMLReal rx1, GMLReal ry1, GMLReal rx2, GMLReal ry2) {
+-    InstanceBBox bbox = Collision_computeBBox(runner, inst);
+-    if (!bbox.valid) return false;
+-
+-    if (rx1 >= bbox.right || bbox.left > rx2 || ry1 >= bbox.bottom || bbox.top > ry2) return false;
+-
+-    Sprite* spr = Collision_getSprite(runner->dataWin, inst);
+-    if (!Collision_obbNeedsSAT(spr, inst)) return true;
+-
+-    // OBB-vs-AABB SAT for sepMasks==2 with rotation. Native uses SeparatingAxisCollisionBox here.
++// OBB-vs-AABB SAT for sepMasks==2 with rotation. Native uses SeparatingAxisCollisionBox here.
++static inline bool Collision_rectPassesOBB(Sprite* spr, Instance* inst, GMLReal rx1, GMLReal ry1, GMLReal rx2, GMLReal ry2) {
+     InstanceOBB obb = Collision_instanceOBB(spr, inst);
+ 
+     // Project the 4 world-rect corners onto the OBB's local axes; if they don't overlap the local rect on either axis, no collision.
+@@ -209,6 +202,25 @@ static inline bool Collision_rectOverlapsInstance(Runner* runner, Instance* inst
+     return true;
+ }
+ 
++// prec is the caller's "precise" argument. It only decides whether GameMaker's rounded-overlap rule ends the test here (collision_overlap.h); the mask test itself is the caller's.
++static inline bool Collision_rectOverlapsInstance(Runner* runner, Instance* inst, GMLReal rx1, GMLReal ry1, GMLReal rx2, GMLReal ry2, bool prec) {
++    InstanceBBox bbox = Collision_computeBBox(runner, inst);
++    if (!bbox.valid) return false;
++
++    if (rx1 >= bbox.right || bbox.left > rx2 || ry1 >= bbox.bottom || bbox.top > ry2) return false;
++
++    Sprite* spr = Collision_getSprite(runner->dataWin, inst);
++    if (Collision_obbNeedsSAT(spr, inst) && !Collision_rectPassesOBB(spr, inst, rx1, ry1, rx2, ry2)) return false;
++
++    // GameMaker 2022.1+: an overlap that rounds to no pixels is not a collision.
++    if (spr != nullptr && CollisionOverlap_ruleAppliesToRect(runner->collisionCompatibilityMode, prec, spr->sepMasks)) {
++        GMLReal l = rx1 > bbox.left ? rx1 : bbox.left, r = rx2 < bbox.right ? rx2 : bbox.right;
++        GMLReal t = ry1 > bbox.top ? ry1 : bbox.top, b = ry2 < bbox.bottom ? ry2 : bbox.bottom;
++        if (CollisionOverlap_roundsToNothing(l, t, r, b)) return false;
++    }
++    return true;
++}
++
+ // Tests whether a world point lies inside the instance's collision rect (margins, rotated/scaled). Cheaper and more correct than Collision_pointInInstance for sepMasks != 1, since point_in_instance bounds-checks against the full sprite texture rather than the bbox margins.
+ static inline bool Collision_pointInsideInstanceBox(Runner* runner, Instance* inst, GMLReal px, GMLReal py) {
+     InstanceBBox bbox = Collision_computeBBox(runner, inst);
+@@ -276,7 +288,7 @@ static inline bool Collision_pointInEllipse(GMLReal x1, GMLReal y1, GMLReal x2,
+ // Mirrors GameMaker-HTML5's yyInstance.Collision_Ellipse flow: AABB rejection, degenerate
+ // (zero width/height) fallback to the rectangle test, nearest-corner PtInEllipse rejection,
+ // and ellipse-vs-OBB SAT for rotated sepMasks==2 sprites.
+-static inline bool Collision_ellipseOverlapsInstance(Runner* runner, Instance* inst, GMLReal x1, GMLReal y1, GMLReal x2, GMLReal y2) {
++static inline bool Collision_ellipseOverlapsInstance(Runner* runner, Instance* inst, GMLReal x1, GMLReal y1, GMLReal x2, GMLReal y2, bool prec) {
+     InstanceBBox bbox = Collision_computeBBox(runner, inst);
+     if (!bbox.valid) return false;
+ 
+@@ -297,7 +309,7 @@ static inline bool Collision_ellipseOverlapsInstance(Runner* runner, Instance* i
+     if (minX >= bbox.right || maxX < bbox.left || minY >= bbox.bottom || maxY < bbox.top) return false;
+ 
+     // Degenerate ellipse (a line)
+-    if (minX == maxX || minY == maxY) return Collision_rectOverlapsInstance(runner, inst, minX, minY, maxX, maxY);
++    if (minX == maxX || minY == maxY) return Collision_rectOverlapsInstance(runner, inst, minX, minY, maxX, maxY, prec);
+ 
+     GMLReal cx = (x1 + x2) * 0.5;
+     GMLReal cy = (y1 + y2) * 0.5;
+@@ -491,7 +503,11 @@ static inline bool Collision_instancesOverlapPrecise(Runner* runner, Instance* a
+     if (!preciseA && !preciseB) {
+         bool needSatA = Collision_obbNeedsSAT(sprA, a);
+         bool needSatB = Collision_obbNeedsSAT(sprB, b);
+-        if (!needSatA && !needSatB) return true;
++        if (!needSatA && !needSatB) {
++            // GameMaker 2022.1+: an overlap that rounds to no pixels is not a collision (both masks axis-aligned rectangles).
++            if (CollisionOverlap_ruleAppliesToPair(compatMode, sprA->sepMasks, sprB->sepMasks) && CollisionOverlap_roundsToNothing(iLeft, iTop, iRight, iBottom)) return false;
++            return true;
++        }
+ 
+         InstanceOBB obbA = Collision_instanceOBB(sprA, a);
+         InstanceOBB obbB = Collision_instanceOBB(sprB, b);
+diff --git a/src/collision_overlap.h b/src/collision_overlap.h
+new file mode 100644
+index 0000000..951b638
+--- /dev/null
++++ b/src/collision_overlap.h
+@@ -0,0 +1,45 @@
++#ifndef _BS_COLLISION_OVERLAP_H_
++#define _BS_COLLISION_OVERLAP_H_
++
++// GameMaker's rounded-overlap rule for box collisions (Twinport).
++// Since GameMaker 2022.1 a bounding box keeps its fractional edges, and right and bottom are the outside edges. Two tests
++// that end on the boxes alone then look at the overlap of the two boxes, round each of its edges to the nearest whole
++// pixel (floor(v + 0.5)) and report no collision when the left and right edges, or the top and bottom edges, round to
++// the same pixel: a touching edge, or a sliver thinner than the rounding allows, is not a hit.
++// Source: YoYo's HTML5 runner, scripts/yyInstance.js (GameMaker-HTML5, develop b32e6cd):
++//   yyInstance.prototype.Collision_Rectangle, lines 1883 to 1898: collision_rectangle, collision_rectangle_list and the
++//     zero-width or zero-height collision_ellipse / collision_circle, which calls it (line 2007);
++//   yyInstance.prototype.Collision_Instance, lines 2623 to 2643: place_meeting, instance_place, instance_place_list,
++//     place_free, place_empty and the collision events (Function_Movement.js 49 and 487, Events.js 303 and 335).
++// Collision_Point, Collision_Line and Collision_Ellipse do not have the rule, so the point, line, circle and ellipse
++// tests are left as they were.
++// The rule is off in collision compatibility mode (g_Collision_Compatibility_Mode: every game made before 2022.1, and a
++// later one with the "Collision Compatibility Mode" game option set, OPTN flag bit 27).
++// The native runner's source is not public: that it does the same is inferred from the HTML5 runner.
++
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++// True when the overlap (l, t)-(r, b) of two boxes rounds to no pixels at all.
++static inline bool CollisionOverlap_roundsToNothing(double l, double t, double r, double b) {
++    if (floor(l + 0.5) == floor(r + 0.5)) return true;
++    if (floor(t + 0.5) == floor(b + 0.5)) return true;
++    return false;
++}
++
++// Rectangle against an instance (Collision_Rectangle): the test ends on the boxes when the caller did not ask for a
++// precise test or the instance's mask is an axis-aligned rectangle (sprite collision kind 0). A rotated-rectangle mask
++// (kind 2) has passed its separating-axis test before this point; with a precise test asked for, kinds 1 and 2 go on
++// to the mask test instead and the rule is not applied.
++static inline bool CollisionOverlap_ruleAppliesToRect(bool compatibilityMode, bool prec, uint32_t sepMasks) {
++    return !compatibilityMode && (!prec || sepMasks == 0);
++}
++
++// Instance against instance (Collision_Instance, always called with a precise test asked for): the test ends on the
++// boxes only when both masks are axis-aligned rectangles.
++static inline bool CollisionOverlap_ruleAppliesToPair(bool compatibilityMode, uint32_t sepMasksA, uint32_t sepMasksB) {
++    return !compatibilityMode && sepMasksA == 0 && sepMasksB == 0;
++}
++
++#endif /* _BS_COLLISION_OVERLAP_H_ */
+diff --git a/src/runner.c b/src/runner.c
+index c468f58..da03379 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -4018,6 +4018,11 @@ static void dispatchCollisionEvents(Runner* runner) {
+                         if (traceThisPair) logInfo("  precise=%s (selfSepMasks=%d otherSepMasks=%d)\n", preciseHit ? "hit" : "miss", sprSelf ? (int32_t)sprSelf->sepMasks : -1, sprOther ? (int32_t)sprOther->sepMasks : -1);
+ #endif
+                         if (!preciseHit) continue;
++                    } else if (sprSelf != nullptr && sprOther != nullptr && CollisionOverlap_ruleAppliesToPair(runner->collisionCompatibilityMode, sprSelf->sepMasks, sprOther->sepMasks)) {
++                        // GameMaker 2022.1+: an overlap that rounds to no pixels is not a collision (collision_overlap.h).
++                        GMLReal oLeft = GMLReal_fmax(bboxSelf.left, bboxOther.left), oRight = GMLReal_fmin(bboxSelf.right, bboxOther.right);
++                        GMLReal oTop = GMLReal_fmax(bboxSelf.top, bboxOther.top), oBottom = GMLReal_fmin(bboxSelf.bottom, bboxOther.bottom);
++                        if (CollisionOverlap_roundsToNothing(oLeft, oTop, oRight, oBottom)) continue;
+                     }
+ 
+                     // Collision detected! If either instance is solid, restore both to xprevious/yprevious.
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 795a525..9733c94 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -14561,7 +14561,7 @@ static RValue builtin_collision_rectangle(VMContext* ctx, RValue* args, int32_t
+         if (!inst->active) continue;
+         if (notme && inst == self) continue;
+ 
+-        if (!Collision_rectOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2)) continue;
++        if (!Collision_rectOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2, prec != 0)) continue;
+ 
+         // Precise check if requested and sprite has precise masks
+         if (prec != 0) {
+@@ -14746,7 +14746,7 @@ static RValue builtin_collision_ellipse(VMContext* ctx, RValue* args, int32_t ar
+                 if (!query.matchAll && query.filterByObject && !VM_isObjectOrDescendant(ctx->dataWin, inst->objectIndex, targetObjIndex)) continue;
+                 if (!query.matchAll && query.filterByInstanceId && inst->instanceId != (uint32_t) targetObjIndex) continue;
+ 
+-                if (!Collision_ellipseOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2)) continue;
++                if (!Collision_ellipseOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2, prec != 0)) continue;
+ 
+                 if (prec != 0) {
+                     Sprite* spr = Collision_getSprite(ctx->dataWin, inst);
+@@ -14923,7 +14923,7 @@ static RValue builtin_collision_rectangle_list(VMContext* ctx, RValue* args, int
+                 if (!query.matchAll && query.filterByObject && !VM_isObjectOrDescendant(ctx->dataWin, inst->objectIndex, target)) continue;
+                 if (!query.matchAll && query.filterByInstanceId && inst->instanceId != (uint32_t) target) continue;
+ 
+-                if (!Collision_rectOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2)) continue;
++                if (!Collision_rectOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2, prec != 0)) continue;
+                 InstanceBBox bbox = Collision_computeBBox(ctx->runner, inst);
+ 
+                 if (prec != 0) {
+@@ -15115,7 +15115,7 @@ static RValue builtin_collision_ellipse_list(VMContext* ctx, RValue* args, int32
+                 if (!query.matchAll && query.filterByObject && !VM_isObjectOrDescendant(ctx->dataWin, inst->objectIndex, targetObjIndex)) continue;
+                 if (!query.matchAll && query.filterByInstanceId && inst->instanceId != (uint32_t) targetObjIndex) continue;
+ 
+-                if (!Collision_ellipseOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2)) continue;
++                if (!Collision_ellipseOverlapsInstance(ctx->runner, inst, x1, y1, x2, y2, prec != 0)) continue;
+ 
+                 if (prec != 0) {
+                     Sprite* spr = Collision_getSprite(ctx->dataWin, inst);
+diff --git a/tests/native/collision_overlap_test.c b/tests/native/collision_overlap_test.c
+new file mode 100644
+index 0000000..dfebd69
+--- /dev/null
++++ b/tests/native/collision_overlap_test.c
+@@ -0,0 +1,71 @@
++// Native test for GameMaker's rounded-overlap rule for box collisions (src/collision_overlap.h).
++// Run with tests/native/run_collision_overlap_test.sh.
++#include "collision_overlap.h"
++#include <stdio.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++// The overlap of a rectangle (or a second box) with a box, as the callers compute it.
++static bool hit(double x1, double y1, double x2, double y2, double bl, double bt, double br, double bb) {
++    if (x1 >= br || bl > x2 || y1 >= bb || bt > y2) return false; // the early-out that was already there
++    double l = x1 > bl ? x1 : bl, r = x2 < br ? x2 : br, t = y1 > bt ? y1 : bt, b = y2 < bb ? y2 : bb;
++    return !CollisionOverlap_roundsToNothing(l, t, r, b);
++}
++
++int main(void) {
++    // A wall block at (176,96)-(192,128), edges as GameMaker 2022.1+ holds them: right and bottom are the outside edges.
++    const double WL = 176, WT = 96, WR = 192, WB = 128;
++
++    // UFO 50, Mortol: the stone's Create event asks collision_rectangle(bbox_left, bbox_top, bbox_right, bbox_top + 1, wall).
++    // A stone at (168..176, 120..) stands flush against the wall on its right: its right edge is the wall's left edge.
++    CHECK(!hit(168, 120, 176, 121, WL, WT, WR, WB));
++    // One pixel into the wall is a hit, and so is the same rectangle inside it.
++    CHECK(hit(169, 120, 177, 121, WL, WT, WR, WB));
++    CHECK(hit(180, 100, 188, 101, WL, WT, WR, WB));
++    // Touching from below (the rectangle's top edge is the wall's bottom edge) was already no hit; from above it now is none too.
++    CHECK(!hit(180, 128, 188, 136, WL, WT, WR, WB));
++    CHECK(!hit(180, 88, 188, 96, WL, WT, WR, WB));
++    // Touching from the right (the rectangle's left edge is the wall's right edge) was already no hit.
++    CHECK(!hit(192, 100, 200, 101, WL, WT, WR, WB));
++    // A corner touch is none.
++    CHECK(!hit(168, 88, 176, 96, WL, WT, WR, WB));
++
++    // Fractional edges: the edges of the overlap are rounded, floor(v + 0.5).
++    CHECK(CollisionOverlap_roundsToNothing(10.2, 0, 10.4, 5));   // both round to 10
++    CHECK(!CollisionOverlap_roundsToNothing(10.4, 0, 10.6, 5));  // 10 and 11: a sliver across a half pixel counts
++    CHECK(CollisionOverlap_roundsToNothing(10.5, 0, 11.4, 5));   // both round to 11
++    CHECK(!CollisionOverlap_roundsToNothing(10.49, 0, 11.5, 5)); // 10 and 12
++    CHECK(CollisionOverlap_roundsToNothing(0, 3.5, 5, 4.25));    // the same rule for top and bottom
++    CHECK(!CollisionOverlap_roundsToNothing(0, 3.25, 5, 3.5));
++    CHECK(CollisionOverlap_roundsToNothing(-0.4, 0, 0.4, 5));    // floor, not truncation: -0.4 and 0.4 both round to 0
++    CHECK(!CollisionOverlap_roundsToNothing(-0.6, 0, 0.4, 5));   // -1 and 0
++    CHECK(CollisionOverlap_roundsToNothing(-1.5, 0, -0.6, 5));   // floor(-1.0) and floor(-0.1): both -1
++    // A rectangle of no width (x1 == x2) or no height is never a hit under the rule.
++    CHECK(!hit(180, 100, 180, 110, WL, WT, WR, WB));
++    CHECK(!hit(180, 100, 190, 100, WL, WT, WR, WB));
++
++    // Where the rule applies. Sprite collision kinds: 0 axis-aligned rectangle, 1 precise, 2 rotated rectangle.
++    // Rectangle against an instance: when no precise test is asked for, or the mask is an axis-aligned rectangle.
++    CHECK(CollisionOverlap_ruleAppliesToRect(false, false, 0));
++    CHECK(CollisionOverlap_ruleAppliesToRect(false, false, 1));
++    CHECK(CollisionOverlap_ruleAppliesToRect(false, false, 2));
++    CHECK(CollisionOverlap_ruleAppliesToRect(false, true, 0));
++    CHECK(!CollisionOverlap_ruleAppliesToRect(false, true, 1));
++    CHECK(!CollisionOverlap_ruleAppliesToRect(false, true, 2));
++    // Instance against instance: only when both masks are axis-aligned rectangles.
++    CHECK(CollisionOverlap_ruleAppliesToPair(false, 0, 0));
++    CHECK(!CollisionOverlap_ruleAppliesToPair(false, 0, 1));
++    CHECK(!CollisionOverlap_ruleAppliesToPair(false, 1, 0));
++    CHECK(!CollisionOverlap_ruleAppliesToPair(false, 2, 0));
++    CHECK(!CollisionOverlap_ruleAppliesToPair(false, 2, 2));
++    // Never in collision compatibility mode (a game made before 2022.1, or with the game option set).
++    for (uint32_t a = 0; a < 3; a++) {
++        CHECK(!CollisionOverlap_ruleAppliesToRect(true, false, a));
++        CHECK(!CollisionOverlap_ruleAppliesToRect(true, true, a));
++        for (uint32_t b = 0; b < 3; b++) CHECK(!CollisionOverlap_ruleAppliesToPair(true, a, b));
++    }
++
++    if (failures == 0) printf("collision_overlap_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tests/native/run_collision_overlap_test.sh b/tests/native/run_collision_overlap_test.sh
+new file mode 100755
+index 0000000..04c0d14
+--- /dev/null
++++ b/tests/native/run_collision_overlap_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native test of GameMaker's rounded-overlap rule for box collisions with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/collision_overlap_test"
++cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Isrc tests/native/collision_overlap_test.c -lm -o "$OUT"
++"$OUT"
+-- 
+2.50.1 (Apple Git-155)
+
