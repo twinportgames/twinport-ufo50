@@ -1,0 +1,97 @@
+From efb85a3f0d201d7863125a08af7d92511ac762f5 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:03:30 +0100
+Subject: [PATCH] Collision events ask the spatial grid first (Twinport)
+
+For every instance with a collision event, the dispatch copied and sorted all instances of the event's target object and
+tested the pair boxes one by one. UFO 50's Golfaria: 171 sorts and about 33,000 pairs a frame for the three or four
+events that fire; it was the largest single cost of the step.
+collisionEventMayFire asks the spatial grid (the one place_meeting uses) whether any instance near the box passes the
+tests the dispatch makes before it fires an event. When none does, the dispatch for that event is skipped: it would fire
+nothing and change nothing. When one does, the dispatch runs as before, in the same order.
+BS_VERIFY_COLLISION_PREFILTER=1 skips nothing and logs "Collision prefilter missed an event" for any event the grid
+check would have skipped.
+---
+ src/runner.c | 50 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/src/runner.c b/src/runner.c
+index 5b86313..39ec887 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -3802,8 +3802,49 @@ static int compareIntsAscending(const void* a, const void* b) {
+     return (ia > ib) - (ia < ib);
+ }
+ 
++// Twinport: can this instance's collision event with targetObjIndex fire right now?
++// The dispatch below tests the instance against every instance of the target object, after sorting them: for UFO 50's
++// Golfaria that is 171 sorts and 33,000 pairs a frame for the three or four events that fire. The spatial grid already
++// answers "who is near this box" for place_meeting and friends, so it is asked first. The tests here are the ones the
++// dispatch makes before it fires an event (active, not self, the event's own target, both boxes valid, boxes overlap):
++// when no instance passes them, the dispatch would fire nothing and change nothing, and is skipped.
++// An instance whose box overlaps this one shares a grid cell with it, so nothing the dispatch would find is missed.
++static bool collisionEventMayFire(Runner* runner, Instance* self, int32_t targetObjIndex) {
++    SpatialGrid* grid = runner->spatialGrid;
++    if (grid == nullptr) return true;
++    // An earlier collision event this step may have moved, created or destroyed instances.
++    SpatialGrid_syncGrid(runner, grid);
++
++    InstanceBBox bboxSelf = Collision_computeBBox(runner, self);
++    if (!bboxSelf.valid) return false;
++
++    SpatialGridRange range = SpatialGrid_computeCellRange(grid, bboxSelf.left, bboxSelf.top, bboxSelf.right, bboxSelf.bottom);
++    for (int32_t gx = range.minGridX; range.maxGridX >= gx; gx++) {
++        for (int32_t gy = range.minGridY; range.maxGridY >= gy; gy++) {
++            Instance** cell = grid->grid[SpatialGrid_cellIndex(grid, gx, gy)];
++            int32_t cellLen = (int32_t) arrlen(cell);
++            repeat(cellLen, ci) {
++                Instance* other = cell[ci];
++                if (!other->active || other == self) continue;
++                if (mostSpecificCollisionTarget(runner, self, other) != targetObjIndex) continue;
++                InstanceBBox bboxOther = Collision_computeBBox(runner, other);
++                if (!bboxOther.valid) continue;
++                if (bboxSelf.left >= bboxOther.right || bboxOther.left >= bboxSelf.right || bboxSelf.top >= bboxOther.bottom || bboxOther.top >= bboxSelf.bottom) continue;
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
+ static void dispatchCollisionEvents(Runner* runner) {
+     DataWin* dataWin = runner->dataWin;
++    // Twinport: BS_VERIFY_COLLISION_PREFILTER=1 skips nothing and reports any event the grid check would have skipped.
++    static int verifyPrefilter = -1;
++    if (verifyPrefilter == -1) {
++        const char* verifyEnv = getenv("BS_VERIFY_COLLISION_PREFILTER");
++        verifyPrefilter = (verifyEnv != nullptr && verifyEnv[0] != '\0' && verifyEnv[0] != '0') ? 1 : 0;
++    }
+     // Iterate only the objects that have any collision event in their parent chain.
+     int32_t* allSelfObjects = (runner->objectsWithAnyEventOfType != nullptr) ? runner->objectsWithAnyEventOfType[EVENT_COLLISION] : nullptr;
+     if (allSelfObjects == nullptr) return;
+@@ -3842,6 +3883,11 @@ static void dispatchCollisionEvents(Runner* runner) {
+                 if (0 > evt->codeId)
+                     continue;
+ 
++                // Twinport: ask the spatial grid first (collisionEventMayFire); most instances touch nothing.
++                bool mayFire = collisionEventMayFire(runner, self, targetObjIndex);
++                if (!mayFire && !verifyPrefilter) continue;
++                bool firedAny = false;
++
+                 // Iterate only the descendant-inclusive list for the target object via a snapshot, so nested user code (collision handlers calling instance_exists, with (...), etc.) can push/pop their own snapshots above ours without corrupting this iteration.
+                 int32_t snapBase = Runner_pushInstancesOfObject(runner, targetObjIndex);
+                 int32_t snapEnd = (int32_t) arrlen(runner->instanceSnapshots);
+@@ -3924,6 +3970,10 @@ static void dispatchCollisionEvents(Runner* runner) {
+ #ifdef ENABLE_VM_TRACING
+                     if (traceThisPair) logInfo("  fire self->other: subtype=%d (%s) owner=%d (%s) codeId=%d codeName=%s\n", targetObjIndex, dataWin->objt.objects[targetObjIndex].name, evt->ownerObjectIndex, dataWin->objt.objects[evt->ownerObjectIndex].name, evt->codeId, dataWin->code.entries[evt->codeId].name);
+ #endif
++                    if (!mayFire && !firedAny) {
++                        logError("Collision prefilter missed an event: %s (id=%d) with %s (id=%d), target %s\n", dataWin->objt.objects[self->objectIndex].name, self->instanceId, dataWin->objt.objects[other->objectIndex].name, other->instanceId, dataWin->objt.objects[targetObjIndex].name);
++                    }
++                    firedAny = true;
+                     executeCollisionEvent(runner, self, other, targetObjIndex, evt->codeId, evt->ownerObjectIndex);
+ 
+                     // When both objects are colliding, we'll execute the SELF collision (which we already did) and THEN execute the OTHER collision too
+-- 
+2.50.1 (Apple Git-155)
+

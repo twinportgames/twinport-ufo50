@@ -71,6 +71,18 @@ Patches 0017 to 0034 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
         on a device; for desktop regression tests)
   0035  ds_list_set past the end pads the list with 0, as in GameMaker (it grew the list with undefined entries)
 
+Patches 0036 to 0040 make a large room cheap to step and draw (UFO 50's Golfaria ran at 28 FPS on the Retroid Pocket Duo):
+
+  0036  Room tiles outside the view are not drawn (the visible rectangle is read from the world-view-projection matrix; nothing
+        is culled under a custom shader or a perspective projection)
+  0037  Collision events ask the spatial grid first (the dispatch for an instance and a target object runs only when an
+        instance near it could collide; BS_VERIFY_COLLISION_PREFILTER=1 cross-checks)
+  0038  Spatial grid: a moved instance is removed from the cells it remembers, not by a scan of the grid (the scan remains for
+        tracking that is not exact, and for instances that are destroyed or freed)
+  0039  Drawable cache: an instance's place among its layer's elements is indexed once per rebuild (it was searched for per
+        instance; BS_VERIFY_DRAW_ORDER=1 cross-checks)
+  0040  Layer draw: the layer and a tile's layer state are looked up when they can have changed, not per element
+
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
 Void Stranger app's host queries and script_execute fix, carried unchanged; 0010 is the ZR1 patch; 0011 to 0016 are new here.
 

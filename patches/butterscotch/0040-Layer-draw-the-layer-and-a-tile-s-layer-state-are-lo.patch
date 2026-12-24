@@ -1,0 +1,106 @@
+From 579b97b20653872f9f63f6f5ef2106cb37f4164f Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:23:16 +0100
+Subject: [PATCH] Layer draw: the layer and a tile's layer state are looked up
+ when they can have changed, not per element (Twinport)
+
+Drawing a layer looked the layer up by id (a walk of the layer list) for every one of its elements, twice, and asked the
+tile-layer map for every legacy tile. UFO 50's Golfaria has 19,000 layer elements and 16,000 legacy tiles: about 38,000
+list walks and 16,000 map lookups a frame.
+The layer is now looked up again only after game code ran (an instance's Draw event, a sequence, a background), which is
+when layers and elements can change. The tile-layer map is asked once per tile depth, and the scan for a tile's element
+wraps without a division.
+---
+ src/runner.c | 33 +++++++++++++++++++++++++++++----
+ 1 file changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/runner.c b/src/runner.c
+index f4316c8..c468f58 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -1149,14 +1149,22 @@ void Runner_draw(Runner* runner) {
+             float layerOffsetY = runtimeLayer->yOffset;
+ 
+             size_t instanceElementCount = arrlenu(runtimeLayer->elements);
++            // Twinport: the layer is looked up again only after game code ran (a Draw event can create or destroy layers
++            // and elements). It used to be looked up for every element, tiles included: tens of thousands of list walks a
++            // frame in a room with many tiles.
++            bool relookupLayer = false;
+             repeat(instanceElementCount, j) {
+-                runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
++                if (relookupLayer) {
++                    runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
++                    relookupLayer = false;
++                }
+                 if (runtimeLayer == nullptr || (size_t) j >= arrlenu(runtimeLayer->elements)) break;
+                 RuntimeLayerElement* el = &runtimeLayer->elements[j];
+                 if (el->type != RuntimeLayerElementType_Instance) continue;
+                 Instance* inst = hmget(runner->instancesById, el->instanceId);
+                 if (inst == nullptr || !inst->active || !inst->visible || inst->destroyed || inst->sequenceControlled) continue;
+                 Runner_drawInstance(runner, inst);
++                relookupLayer = true;
+             }
+             runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
+             if (runtimeLayer == nullptr) {
+@@ -1172,16 +1180,22 @@ void Runner_draw(Runner* runner) {
+                 // Twinport: tiles that cannot reach the screen are skipped. Read after the layer's instances drew, and again
+                 // after a sequence or a background, which may run game code or change the matrices.
+                 ViewCullBounds elementViewBounds = Renderer_viewCullBounds(runner->renderer);
++                bool relookupElementLayer = false; // Twinport: as above, only after a sequence or a background drew
+                 repeat(elementCount, j) {
+-                    runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
++                    if (relookupElementLayer) {
++                        runtimeLayer = Runner_findRuntimeLayerById(runner, d->runtimeLayerId);
++                        relookupElementLayer = false;
++                    }
+                     if (runtimeLayer == nullptr || (size_t)j >= arrlenu(runtimeLayer->elements)) break;
+                     RuntimeLayerElement* layerElement = &runtimeLayer->elements[j];
+                     if (layerElement->type == RuntimeLayerElementType_Sequence) {
+                         if (layerElement->visible) Sequence_draw(layerElement->sequenceElement);
+                         elementViewBounds = Renderer_viewCullBounds(runner->renderer);
++                        relookupElementLayer = true;
+                     } else if (layerElement->type == RuntimeLayerElementType_Background && layerElement->backgroundElement != nullptr) {
+                         renderBackgroundElement(runner, layerElement->backgroundElement, roomW, roomH, layerOffsetX, layerOffsetY);
+                         elementViewBounds = Renderer_viewCullBounds(runner->renderer);
++                        relookupElementLayer = true;
+                     } else if (layerElement->type == RuntimeLayerElementType_Tile && layerElement->tileElement != nullptr && layerElement->tileElementOwned) {
+                         if (!layerElement->visible) continue;
+                         if (Renderer_tileOutsideView(&elementViewBounds, layerElement->tileElement, layerOffsetX, layerOffsetY)) continue;
+@@ -1202,13 +1216,18 @@ void Runner_draw(Runner* runner) {
+                 size_t tileElementHint = 0;
+                 // Twinport: no game code runs inside this loop, so one rectangle serves every tile of the layer.
+                 ViewCullBounds legacyViewBounds = Renderer_viewCullBounds(runner->renderer);
++                bool legacyDepthKnown = false;
++                int32_t legacyDepth = 0;
++                ptrdiff_t legacyLayerIdx = -1;
+                 repeat(data->legacyTileCount, j) {
+                     if (runner->renderer != nullptr) {
+                         RoomTile* tile = &data->legacyTiles[j];
+                         // Find the matching RuntimeLayerElement so we can honor per-element visibility
+                         RuntimeLayerElement* tileEl = nullptr;
++                        if (tileElementHint >= tileElementCount) tileElementHint = 0;
+                         repeat(tileElementCount, scan) {
+-                            size_t k = (tileElementHint + (size_t) scan) % tileElementCount;
++                            size_t k = tileElementHint + (size_t) scan; // Twinport: wraps without a division per tile
++                            if (k >= tileElementCount) k -= tileElementCount;
+                             RuntimeLayerElement* candidate = &runtimeLayer->elements[k];
+                             if (candidate->type == RuntimeLayerElementType_Tile && candidate->tileElement == tile) {
+                                 tileEl = candidate;
+@@ -1218,7 +1237,13 @@ void Runner_draw(Runner* runner) {
+                         }
+                         if (tileEl != nullptr && !tileEl->visible) continue;
+                         // Check if this tile's layer is hidden via tile_layer_hide()
+-                        ptrdiff_t layerIdx = hmgeti(runner->tileLayerMap, tile->tileDepth);
++                        // Twinport: the tiles of a layer share a depth; the map is asked once per depth, not once per tile.
++                        if (!legacyDepthKnown || tile->tileDepth != legacyDepth) {
++                            legacyLayerIdx = hmgeti(runner->tileLayerMap, tile->tileDepth);
++                            legacyDepth = tile->tileDepth;
++                            legacyDepthKnown = true;
++                        }
++                        ptrdiff_t layerIdx = legacyLayerIdx;
+                         if (layerIdx >= 0 && !runner->tileLayerMap[layerIdx].value.visible) continue;
+                         float offsetX = 0.0f, offsetY = 0.0f;
+                         if (layerIdx >= 0) {
+-- 
+2.50.1 (Apple Git-155)
+
