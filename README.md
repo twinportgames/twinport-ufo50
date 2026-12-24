@@ -52,6 +52,10 @@ About 480 MB of free space is needed for the game data (it goes to the SD card w
 
 The app is licensed under the **GNU Affero General Public License, version 3** (see `LICENSE`), because Butterscotch is. The complete corresponding source is this repository plus the Butterscotch commit named in `NOTICE`; `scripts/fetch-butterscotch.sh` fetches it and applies `patches/butterscotch/`. The licence texts of the third-party code inside the app are shown in the launcher under **LICENSES** and are in `app/src/main/assets/licenses.txt`.
 
+## AI disclosure
+
+This project's code, documentation and companion designs were written largely with AI coding assistants (Anthropic's Claude), directed, tested on real hardware and approved by a human maintainer. No game assets are included or generated; game content is read from your own copy at run time.
+
 ## Credits
 
 - **UFO 50** by Mossmouth (not included).
