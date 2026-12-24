@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="twinport_buttons_layout">Button layout</string>
-    <string name="twinport_buttons_layout_auto">Auto</string>
-    <string name="twinport_buttons_layout_xbox">Xbox</string>
-    <string name="twinport_buttons_layout_nintendo">Nintendo</string>
-</resources>

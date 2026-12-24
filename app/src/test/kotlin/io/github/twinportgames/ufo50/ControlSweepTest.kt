@@ -14,14 +14,11 @@ import java.io.File
  * UfoScreens.controls places them) for a tool outside the repo to paint with the game's pixels, and report.txt.
  */
 class ControlSweepTest {
-    private val retroid = io.github.twinportgames.buttons.LayoutDetector.buttonLayout(
-        io.github.twinportgames.buttons.LayoutSetting.AUTO, io.github.twinportgames.buttons.PadInfo(0x2022, 0x3001, "Retroid Pocket Controller"))
-
     @Test fun everyGamesControlsPage() {
         val dir = System.getenv("UFO50_SWEEP_IN"); val outDir = System.getenv("UFO50_SWEEP_OUT")
         assumeTrue(dir != null && outDir != null)
         val out = File(outDir!!).apply { mkdirs() }
-        val set = PadGlyphs.setFor(retroid, 0)
+        val set = PadGlyphs.COMPANION_SET
         val games = JSONArray(File(dir, "games.json").readText())
         val report = StringBuilder(); var bad = 0; val pages = JSONArray()
         for (g in 0 until games.length()) {
@@ -31,7 +28,7 @@ class ControlSweepTest {
             var y = 50 // as UfoScreens.controls: lines from x 20, y 50, 14 apart, inside the panel 8..312 x 40..218
             for (line in lines) {
                 for (p in ControlText.layout(line, 20)) {
-                    if (p.icon != null) ops.put(JSONObject().put("x", p.x).put("y", y - 2).put("icon", PadGlyphs.frame(set, retroid, p.icon)))
+                    if (p.icon != null) ops.put(JSONObject().put("x", p.x).put("y", y - 2).put("icon", PadGlyphs.frame(set, p.icon)))
                     else {
                         ops.put(JSONObject().put("x", p.x).put("y", y).put("text", p.text.uppercase()))
                         if (p.text.any { it in "[]{}" }) { bad++; report.append("RAW n=$n '$line'\n") }

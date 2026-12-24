@@ -25,9 +25,6 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.drawerlayout.widget.DrawerLayout
-import io.github.twinportgames.buttons.ButtonLayout
-import io.github.twinportgames.buttons.DeviceLayouts
-import io.github.twinportgames.buttons.LayoutPreference
 import io.github.twinportgames.companionfocus.CompanionHost as CompanionCover
 import io.github.twinportgames.core.MenuModel
 import io.github.twinportgames.ufo50.data.InstallVerifier
@@ -51,9 +48,6 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private lateinit var inputLog: InputLog
     private var started = false
     private var keysLogged = 0
-    private val layoutPref by lazy { LayoutPreference(this) }
-    private val layouts = DeviceLayouts { layoutPref.setting }
-    private var lastPadId = -1
     private var drawer: DrawerLayout? = null
     private var drawerHost: FrameLayout? = null
     private var surfaceHolder: FrameLayout? = null
@@ -91,7 +85,6 @@ class GameActivity : Activity(), RunnerHost.Listener {
             override fun gameText(iconId: Int) = runner?.gameText(iconId)
             override fun winsText(iconId: Int) = runner?.winsText(iconId, WinsPage.GAME_KEYS, WinsPage.HUB_KEYS)
             override fun savesDir() = paths.activeSlotDir
-            override fun padLayout() = padInUse()
         }
     }
 
@@ -206,24 +199,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     // ---- input ----
 
-    private fun isPhysicalPad(e: KeyEvent) = e.deviceId >= 0 && e.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0
-
-    private fun isPad(d: InputDevice) = !d.isVirtual && d.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
-
-    /**
-     * The layout of the pad in use, for the companion's button icons (ADR 0022): the pad that last sent input, else the first one
-     * connected; null without a pad. Resolved per device, so an external Xbox pad and the built-in pad each get their own icons.
-     */
-    private fun padInUse(): ButtonLayout? {
-        val d = InputDevice.getDevice(lastPadId)?.takeIf { isPad(it) }
-            ?: InputDevice.getDeviceIds().asSequence().mapNotNull { InputDevice.getDevice(it) }.firstOrNull { isPad(it) }
-            ?: return null
-        return layouts.layoutFor(d.id, d.vendorId, d.productId, d.name)
-    }
-
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         cover?.trackKey(e)
-        if (isPhysicalPad(e)) lastPadId = e.deviceId
         if (keysLogged < 6 && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { keysLogged++; inputLog.line("game key ${e.keyCode} device ${e.deviceId} source ${e.source.toString(16)} menu=$menuOpen") }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         if (menuOpen) return menuKey(e)
@@ -235,7 +212,6 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         cover?.trackMotion(ev)
-        if (ev.deviceId >= 0 && ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) lastPadId = ev.deviceId
         if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
             if (menuOpen) {
                 val y = ev.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_Y) else it }

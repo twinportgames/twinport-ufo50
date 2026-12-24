@@ -1,8 +1,5 @@
 package io.github.twinportgames.ufo50
 
-import io.github.twinportgames.buttons.ButtonLayout
-import io.github.twinportgames.buttons.Keys
-import io.github.twinportgames.buttons.Layout
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -617,9 +614,9 @@ class OrderDebounce(private val needed: Int = 3) {
 }
 
 /**
- * Which of the game's pad icon sprites the companion draws, and which frame of it, so a prompt names the button printed on the
- * pad in the player's hands (ADR 0014, ADR 0022). The game has four sets with the same frame order: 0-3 D-pad, 4-7 gp_face1-4,
- * 8-11 shoulders and triggers, 12 select, 13 start. Its own choice (global.joyType, an index into JOY_TYPE_SPRITE) only knows
+ * Which of the game's pad icon sprites the companion draws, and which frame of it (ADR 0014). One fixed set, the Switch icons,
+ * with no pad detection (ADR 0022, 2026-12-24 amendment): a face prompt names the letter of the keycode the game receives.
+ * The game has four sets with the same frame order: 0-3 D-pad, 4-7 gp_face1-4, 8-11 shoulders and triggers, 12 select, 13 start. Its own choice (global.joyType, an index into JOY_TYPE_SPRITE) only knows
  * Xbox, PlayStation and Generic, and takes any pad it does not recognise for an Xbox pad.
  */
 object PadGlyphs {
@@ -629,28 +626,21 @@ object PadGlyphs {
     }
     const val FACE1 = 4
     const val FACE3 = 6
-    /** The keycode the app's pad router feeds to gp_face1-4 (GamepadRouter passes keycodes through unchanged). */
-    private val FACE_KEYS = intArrayOf(Keys.BUTTON_A, Keys.BUTTON_B, Keys.BUTTON_X, Keys.BUTTON_Y)
+    /** The letters of the keycodes the app's pad router feeds to gp_face1-4 (GamepadRouter passes BUTTON_A, B, X, Y unchanged). */
+    private const val FACE_LETTERS = "ABXY"
+    /** The set the companion always draws. */
+    val COMPANION_SET = IconSet.SWITCH
 
     /** The set the game itself draws on the top screen: global.joyType[0] in the order of the game's scrDefineIconStyles. */
     fun gameSet(joyType: Int?): IconSet = when (joyType) { 0 -> IconSet.XBOX; 1 -> IconSet.PLAYSTATION; else -> IconSet.GENERIC }
 
-    /** The set for the pad in use: Switch icons for a pad with Nintendo labels, Xbox icons for one with Xbox labels; no pad known: the game's. */
-    fun setFor(pad: ButtonLayout?, joyType: Int?): IconSet = when (pad?.layout) {
-        Layout.NINTENDO -> IconSet.SWITCH
-        Layout.XBOX -> IconSet.XBOX
-        null -> gameSet(joyType)
-    }
-
     /**
-     * The frame of [set] to draw where the game draws [gameFrame]. A face button becomes the frame showing the letter printed on the
-     * physical button that reaches that gp_face input: on the Retroid pad, which sends keycodes by printed label, gp_face1 is the
-     * button printed A, so the Switch set's A is drawn (the top screen shows the Xbox set's A). Everything else keeps its frame.
+     * The frame of [set] to draw where the game draws [gameFrame]. A face button becomes the frame showing the letter of the keycode
+     * that reaches that gp_face input (gp_face1 is BUTTON_A, so the Switch set's A is drawn). Everything else keeps its frame.
      */
-    fun frame(set: IconSet, pad: ButtonLayout?, gameFrame: Int): Int {
-        if (pad == null || set.faces.isEmpty() || gameFrame !in 4..7) return gameFrame
-        val position = pad.positionOf(FACE_KEYS[gameFrame - 4]) ?: return gameFrame
-        val at = set.faces.indexOf(pad.labelOf(position))
+    fun frame(set: IconSet, gameFrame: Int): Int {
+        if (set.faces.isEmpty() || gameFrame !in 4..7) return gameFrame
+        val at = set.faces.indexOf(FACE_LETTERS[gameFrame - 4])
         return if (at >= 0) 4 + at else gameFrame
     }
 }

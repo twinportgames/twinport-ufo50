@@ -25,8 +25,6 @@ interface CompanionHost {
     fun winsText(iconId: Int): io.github.twinportgames.ufo50.engine.WinsText?
     /** The folder the game writes its profile saves into. */
     fun savesDir(): java.io.File
-    /** The button layout of the pad in use (the last one that sent input, else the first one connected), or null when there is none. */
-    fun padLayout(): io.github.twinportgames.buttons.ButtonLayout?
 }
 
 /**
@@ -48,7 +46,6 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val orderDebounce = OrderDebounce(3)
     private var mono: IntArray? = null   // the hub's own label per game, kept once read
     private var played: BooleanArray? = null
-    private var pad: io.github.twinportgames.buttons.ButtonLayout? = null
     private var joyType: Int? = null     // the game's own pad icon set, once read
     private var profile: Int? = null     // global.currFile: which save file is the player's
     private val save = SaveFile()
@@ -66,7 +63,6 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         if (session.offer(inGame, android.os.SystemClock.elapsedRealtime())) tabs.gameStarted()
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
-        pad = host.padLayout()
         HubProbe.profile(s.globals)?.let { profile = it } // the last one read stays
         // The game's own panel reads the save each time it opens; in a game the card reads it on every reading (a stat, a parse on change).
         if (inGame) refreshSave()
@@ -134,7 +130,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
             val tab = this@UfoCompanion.tab
-            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType, cardKnown = card.known,
+            UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, joyType = joyType, cardKnown = card.known,
                 wins = if (tab == Tab.WINS) winsContent(shownGame, winsCache, winsKept) { WinsPage.build(it) } else null,
                 playing = if (tab == Tab.PLAYING) PlayingCard.build(host.gameText(card.iconId(shownGame)), winsContent(shownGame, playingCache, playingKept) { PlayingCard.wins(it) }, session.ms) else null,
                 inGame = inGame))

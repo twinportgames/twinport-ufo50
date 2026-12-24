@@ -1,4 +1,0 @@
-core-repo: recomp-building
-commit: a77980e232fb098b3f29f9a1fba8f850984aa715
-path: android/twinport-buttons
-Vendored by `portkit sync-buttons`. Do not edit here; change the core module and sync again.

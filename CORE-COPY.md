@@ -16,7 +16,6 @@ Extraction notes: the package here is `io.github.twinportgames.core`, chosen so 
 ## twinport-companion-focus (vendored, 2026-12-22)
 
 `twinport-companion-focus/` is a verbatim copy of `recomp-building/android/twinport-companion-focus` (the companion window, its lifecycle, the focus guard and the Retroid focus-lock handling; ADR 0015). It replaces `core/CompanionPresentation.kt`, which is gone. Never edit the copy: change the source in the core repo and copy the directory again.
-## twinport-buttons (vendored, 2026-12-22)
+## twinport-buttons (removed, 2026-12-24)
 
-`twinport-buttons/` is a verbatim copy of `recomp-building/android/twinport-buttons` (ADR 0022; `BUTTONS_SOURCE` names the core commit). Refresh it with `uv run --project tools portkit sync-buttons <this repo>` from the core repo and never edit the copy. Used so far only for the companion's pad icons (`PadGlyphs`): the game keeps its own bindings, and there is no Button layout settings row yet, so the layout is always Auto.
-
+No longer vendored. The user retired button layouts (ADR 0022, 2026-12-24 amendment): keycodes are used as the system delivers them, and the companion's pad icons are always the Switch set, drawing the letter of the keycode (`PadGlyphs`).

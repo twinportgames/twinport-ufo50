@@ -544,54 +544,32 @@ class TextFitTest {
 }
 
 class PadGlyphsTest {
-    private val retroid = io.github.twinportgames.buttons.LayoutDetector.buttonLayout(
-        io.github.twinportgames.buttons.LayoutSetting.AUTO, io.github.twinportgames.buttons.PadInfo(0x2022, 0x3001, "Retroid Pocket Controller"))
-    private val xbox = io.github.twinportgames.buttons.LayoutDetector.buttonLayout(
-        io.github.twinportgames.buttons.LayoutSetting.AUTO, io.github.twinportgames.buttons.PadInfo(0x045E, 0x0B13, "Xbox Wireless Controller"))
-    private val positionalNintendo = io.github.twinportgames.buttons.ButtonLayout(io.github.twinportgames.buttons.Layout.NINTENDO, systemSwapActive = false)
     private fun icon(token: String) = ControlText.split(token).single().icon!!
     /** The letter a set shows on a face frame. */
     private fun letter(set: PadGlyphs.IconSet, frame: Int) = set.faces[frame - 4]
 
-    @org.junit.Test fun retroidGetsSwitchIcons() {
-        assertEquals(PadGlyphs.IconSet.SWITCH, PadGlyphs.setFor(retroid, 0))
-        assertEquals(PadGlyphs.IconSet.SWITCH, PadGlyphs.setFor(retroid, null)) // the pad wins over the game's own choice
+    @org.junit.Test fun companionAlwaysUsesTheSwitchIcons() {
+        // One fixed set, no pad detection (user, 2026-12-24: "stick to what the system gives the game").
+        assertEquals(PadGlyphs.IconSet.SWITCH, PadGlyphs.COMPANION_SET)
     }
-    @org.junit.Test fun xboxPadGetsXboxIcons() {
-        assertEquals(PadGlyphs.IconSet.XBOX, PadGlyphs.setFor(xbox, 2))
-    }
-    @org.junit.Test fun noPadFallsBackToTheGamesSet() {
-        assertEquals(PadGlyphs.IconSet.XBOX, PadGlyphs.setFor(null, 0))
-        assertEquals(PadGlyphs.IconSet.PLAYSTATION, PadGlyphs.setFor(null, 1))
-        assertEquals(PadGlyphs.IconSet.GENERIC, PadGlyphs.setFor(null, 2))
-        assertEquals(PadGlyphs.IconSet.GENERIC, PadGlyphs.setFor(null, null))
-    }
-    @org.junit.Test fun retroidShowsTheSameLettersAsTheTopScreen() {
-        // The top screen draws the Xbox set with the game's frames: "[2:" is A, "[1:" is X. The Retroid pad sends keycodes by
-        // printed label, so those are the buttons printed A and X; the Switch set must show the same letters.
-        for (token in listOf("[1:", "[2:")) {
-            val game = icon(token)
-            val drawn = PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, game)
-            assertEquals(letter(PadGlyphs.IconSet.XBOX, game), letter(PadGlyphs.IconSet.SWITCH, drawn))
+    @org.junit.Test fun faceFramesShowTheLetterOfTheKeycode() {
+        // gp_face1-4 are fed BUTTON_A, B, X, Y unchanged, so each face frame names that keycode's letter in any set with letters.
+        for (set in listOf(PadGlyphs.IconSet.SWITCH, PadGlyphs.IconSet.XBOX)) for (f in 4..7) {
+            assertEquals("ABXY"[f - 4], letter(set, PadGlyphs.frame(set, f)))
         }
-        assertEquals(5, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, icon("[2:"))) // the Switch set's A
-        assertEquals(7, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, icon("[1:"))) // the Switch set's X
+        assertEquals(5, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, icon("[2:"))) // the Switch set's A, where the top screen shows A
+        assertEquals(7, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, icon("[1:"))) // the Switch set's X
     }
-    @org.junit.Test fun xboxPadKeepsTheGamesFrames() {
-        for (f in 0..14) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.XBOX, xbox, f))
-    }
-    @org.junit.Test fun positionalNintendoPadShowsItsPrintedLetters() {
-        // gp_face1 is the south button there, printed B: the Switch set's own frame for it.
-        assertEquals('B', letter(PadGlyphs.IconSet.SWITCH, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, positionalNintendo, 4)))
-        assertEquals('Y', letter(PadGlyphs.IconSet.SWITCH, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, positionalNintendo, 6)))
+    @org.junit.Test fun xboxSetKeepsTheGamesFrames() {
+        for (f in 0..14) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.XBOX, f))
     }
     @org.junit.Test fun dpadShouldersAndStartKeepTheirFrames() {
-        for (f in listOf(0, 1, 2, 3, 8, 9, 10, 11, 12, 13)) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, retroid, f))
+        for (f in listOf(0, 1, 2, 3, 8, 9, 10, 11, 12, 13)) assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.SWITCH, f))
     }
     @org.junit.Test fun setsWithoutLettersKeepTheGamesFrames() {
         for (f in 4..7) {
-            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.GENERIC, retroid, f))
-            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.PLAYSTATION, null, f))
+            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.GENERIC, f))
+            assertEquals(f, PadGlyphs.frame(PadGlyphs.IconSet.PLAYSTATION, f))
         }
     }
     @org.junit.Test fun gameSetFollowsTheGamesOwnOrder() {

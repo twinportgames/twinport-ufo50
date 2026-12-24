@@ -23,7 +23,6 @@ class CompanionModel(
     val base: Int = 1,                  // the hub's smallest iconID (game id + base = iconID), for the per-cartridge cobweb
     val randomPressed: Boolean = false, // RANDOM just tapped: yellow label
     val die: Int = 3,                   // the face (1..6) RANDOM's die shows
-    val pad: io.github.twinportgames.buttons.ButtonLayout? = null, // the layout of the pad in use, null when none is known
     val joyType: Int? = null,           // the game's own pad icon set (global.joyType[0]), null when not read
     val cardKnown: Boolean = hubUp,     // the card has a game: the hub's, or the one being played (its menus included) once the hub is gone
     val wins: WinsContent? = null,      // the WINS tab's lines for the selected game, null until read
@@ -299,17 +298,17 @@ object UfoScreens {
     }
 
     /**
-     * One CONTROLS line: the game writes a button as "[n" in its text; n picks the pad icon (ControlText). The icon comes from the set
-     * that matches the pad in use (PadGlyphs), so it shows the letter printed on the button.
+     * One CONTROLS line: the game writes a button as "[n" in its text; n picks the pad icon (ControlText). The icon comes from the
+     * companion's fixed set (PadGlyphs), showing the letter of the keycode the game receives.
      */
     private fun controlLine(p: Pen, a: UfoArt, m: CompanionModel, x0: Int, y: Int, line: String) = controlPieces(p, a, m, ControlText.layout(line, x0), y)
 
     private fun controlPieces(p: Pen, a: UfoArt, m: CompanionModel, pieces: List<ControlText.Piece>, y: Int) {
-        val wanted = PadGlyphs.setFor(m.pad, m.joyType)
+        val wanted = PadGlyphs.COMPANION_SET
         // A set the data.win lacks: the Generic set with the game's own frame, never another set's frame number.
         val set = if (a.hasJoySet(wanted)) wanted else PadGlyphs.IconSet.GENERIC
         for (piece in pieces) {
-            if (piece.icon != null) a.joyIcon(set, PadGlyphs.frame(set, m.pad, piece.icon))?.let { p.bitmap(it, piece.x, y - 2) }
+            if (piece.icon != null) a.joyIcon(set, PadGlyphs.frame(set, piece.icon))?.let { p.bitmap(it, piece.x, y - 2) }
             else text(p, a.normal, piece.x, y, piece.text.uppercase(), null)
         }
     }
