@@ -1,0 +1,122 @@
+From 8b02cdfbf41bcd09013c35768d4029be4447d93d Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:07:06 +0100
+Subject: [PATCH] Drawable cache: an instance's place among its layer's
+ elements is indexed once per rebuild (Twinport)
+
+refreshDrawableLayerOrder searched the layer's elements for every instance, on every rebuild of the drawable cache and
+on every depth refresh. UFO 50's Golfaria has 2,900 instances and 19,000 layer elements, and instances come and go, so
+the cache is rebuilt about every third frame: each rebuild took longer than the rest of the frame.
+indexInstanceLayerElements walks every layer's elements once and notes the position on the instance; the result is the
+same element index the search found. BS_VERIFY_DRAW_ORDER=1 also runs the search and logs "Draw order index mismatch"
+when the two differ.
+---
+ src/instance.h |  3 +++
+ src/runner.c   | 57 +++++++++++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 55 insertions(+), 5 deletions(-)
+
+diff --git a/src/instance.h b/src/instance.h
+index 1be67ac..f8aafed 100644
+--- a/src/instance.h
++++ b/src/instance.h
+@@ -47,6 +47,9 @@ struct Instance {
+     bool sequenceControlled;
+     int32_t maskIndex; // collision mask sprite override (-1 = use spriteIndex)
+     int32_t* collisionCells; // Used to track where we are
++    // Twinport: scratch for the drawable cache: the instance's position among its layer's elements, or -1.
++    // Only valid right after Runner's indexInstanceLayerElements; nothing else may rely on it.
++    int32_t layerElementIndex;
+     uint32_t lastCollisionQueryId;
+     struct {
+         InstanceBBox bbox;
+diff --git a/src/runner.c b/src/runner.c
+index 39ec887..f4316c8 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -826,6 +826,37 @@ static bool isDrawableArraySorted(Drawable* drawables, int32_t count) {
+     return true;
+ }
+ 
++// Twinport: one pass over every layer's elements that notes, on each instance, its position among the elements of its own
++// layer (Instance.layerElementIndex, -1 when it is not there). refreshDrawableLayerOrder used to search the layer's elements
++// for every instance: with UFO 50's Golfaria (2,900 instances, 19,000 layer elements, the cache rebuilt every third frame
++// because instances come and go) that search alone took longer than the rest of the frame.
++// Call it before a run of refreshDrawableLayerOrder calls; no game code may run in between.
++static void indexInstanceLayerElements(Runner* runner, Drawable* drawables, int32_t drawableCount) {
++    if (!DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0)) return;
++    if (drawables != nullptr) {
++        for (int32_t i = 0; drawableCount > i; i++) {
++            if (drawables[i].type == DRAWABLE_INSTANCE) drawables[i].instance->layerElementIndex = -1;
++        }
++    } else {
++        int32_t instanceCount = (int32_t) arrlen(runner->instances);
++        repeat(instanceCount, i) runner->instances[i]->layerElementIndex = -1;
++    }
++    size_t layerCount = arrlenu(runner->runtimeLayers);
++    repeat(layerCount, li) {
++        RuntimeLayer* layer = &runner->runtimeLayers[li];
++        // A layer id is looked up from the front of the list, so only the first layer with an id counts.
++        if (Runner_findRuntimeLayerById(runner, (int32_t) layer->id) != layer) continue;
++        size_t elementCount = arrlenu(layer->elements);
++        repeat(elementCount, i) {
++            RuntimeLayerElement* el = &layer->elements[i];
++            if (el->type != RuntimeLayerElementType_Instance) continue;
++            Instance* inst = hmget(runner->instancesById, el->instanceId);
++            if (inst == nullptr || inst->layer != (int32_t) layer->id || inst->layerElementIndex != -1) continue;
++            inst->layerElementIndex = (int32_t) i;
++        }
++    }
++}
++
+ static void refreshDrawableLayerOrder(Runner* runner, Drawable* d) {
+     if (!DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0)) return;
+     if (d->type != DRAWABLE_INSTANCE && d->type != DRAWABLE_LAYER) return;
+@@ -836,17 +867,32 @@ static void refreshDrawableLayerOrder(Runner* runner, Drawable* d) {
+     if (layer == nullptr) return;
+     d->elementOrder = -1;
+     if (d->type == DRAWABLE_INSTANCE) {
+-        repeat(arrlen(layer->elements), i) {
+-            RuntimeLayerElement* el = &layer->elements[i];
+-            if (el->type == RuntimeLayerElementType_Instance && (uint32_t) el->instanceId == d->instance->instanceId) {
+-                d->elementOrder = (int32_t) i;
+-                break;
++        // Twinport: noted by indexInstanceLayerElements. BS_VERIFY_DRAW_ORDER=1 also runs the search it replaces.
++        d->elementOrder = d->instance->layerElementIndex;
++        static int verifyDrawOrder = -1;
++        if (verifyDrawOrder == -1) {
++            const char* verifyEnv = getenv("BS_VERIFY_DRAW_ORDER");
++            verifyDrawOrder = (verifyEnv != nullptr && verifyEnv[0] != '\0' && verifyEnv[0] != '0') ? 1 : 0;
++        }
++        if (verifyDrawOrder) {
++            int32_t searched = -1;
++            repeat(arrlen(layer->elements), i) {
++                RuntimeLayerElement* el = &layer->elements[i];
++                if (el->type == RuntimeLayerElementType_Instance && (uint32_t) el->instanceId == d->instance->instanceId) {
++                    searched = (int32_t) i;
++                    break;
++                }
++            }
++            if (searched != d->elementOrder) {
++                logError("Draw order index mismatch: instance %d on layer %d is element %d, indexed as %d\n", d->instance->instanceId, layerId, searched, d->elementOrder);
++                d->elementOrder = searched;
+             }
+         }
+     }
+ }
+ 
+ static void refreshDrawableDepths(Runner* runner, Drawable* drawables, int32_t count) {
++    indexInstanceLayerElements(runner, drawables, count);
+     for (int32_t i = 0; count > i; i++) {
+         Drawable* d = &drawables[i];
+         if (d->type == DRAWABLE_INSTANCE) {
+@@ -875,6 +921,7 @@ static void rebuildDrawableCacheIfDirty(Runner* runner) {
+             return;
+         }
+ 
++        indexInstanceLayerElements(runner, nullptr, 0);
+         int32_t instanceCount = (int32_t) arrlen(runner->instances);
+         repeat(instanceCount, i) {
+             Instance* inst = runner->instances[i];
+-- 
+2.50.1 (Apple Git-155)
+

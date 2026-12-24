@@ -1,0 +1,296 @@
+From 2aaf508700ad5c50e130c03187757d9ae90b2692 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:03:30 +0100
+Subject: [PATCH] Spatial grid: a moved instance is removed from the cells it
+ remembers, not by a scan of the grid (Twinport)
+
+SpatialGrid_removeInstance scanned every cell of the grid on every call, and the grid sync calls it for every instance
+that moved. In UFO 50's Golfaria (61x54 cells) that scan ran for each moving instance each frame.
+The cells the instance remembers are tried first (spatial_grid_cells.h). When each held it exactly once, it is nowhere
+else. The scan of every cell remains for tracking that turns out not to be exact, and always runs for an instance that
+is destroyed or freed, so no pointer can be left in a cell.
+Native test: tests/native/run_spatial_grid_cells_test.sh.
+---
+ src/spatial_grid.c                          | 62 ++++++++---------
+ src/spatial_grid_cells.h                    | 70 ++++++++++++++++++++
+ tests/native/run_spatial_grid_cells_test.sh |  7 ++
+ tests/native/spatial_grid_cells_test.c      | 73 +++++++++++++++++++++
+ 4 files changed, 176 insertions(+), 36 deletions(-)
+ create mode 100644 src/spatial_grid_cells.h
+ create mode 100755 tests/native/run_spatial_grid_cells_test.sh
+ create mode 100644 tests/native/spatial_grid_cells_test.c
+
+diff --git a/src/spatial_grid.c b/src/spatial_grid.c
+index 6f95c20..6c575ab 100644
+--- a/src/spatial_grid.c
++++ b/src/spatial_grid.c
+@@ -4,6 +4,8 @@
+ #include "instance.h"
+ #include "runner.h"
+ #include "utils.h"
++#include "stb_ds.h"
++#include "spatial_grid_cells.h"
+ 
+ SpatialGrid* SpatialGrid_create(uint32_t roomWidth, uint32_t roomHeight) {
+     SpatialGrid* grid = (SpatialGrid *)safeCalloc(1, sizeof(SpatialGrid));
+@@ -33,49 +35,35 @@ void SpatialGrid_free(SpatialGrid* grid) {
+     free(grid);
+ }
+ 
++// Removes the instance from every cell of the grid, whatever its tracking says.
++// For instances that are about to be freed: a pointer left behind in a cell would dangle.
+ void SpatialGrid_removeInstance(SpatialGrid* grid, Instance* instance) {
+     int32_t totalCells = (int32_t)grid->gridWidth * (int32_t)grid->gridHeight;
+-    bool removedAny = false;
+ 
+     // First remove from any cells named in this instance's cached tracking data.
+-    repeat(arrlen(instance->collisionCells), i) {
+-        uint32_t gridCoordinates = instance->collisionCells[i];
+-        int32_t gridX = SpatialGrid_unpackGridX(gridCoordinates);
+-        int32_t gridY = SpatialGrid_unpackGridY(gridCoordinates);
+-        int32_t cellIndex = SpatialGrid_cellIndex(grid, gridX, gridY);
+-        if (cellIndex < 0 || cellIndex >= totalCells) continue;
+-
+-        Instance** cell = grid->grid[cellIndex];
+-        int32_t cellLen = (int32_t) arrlen(cell);
+-        for (int32_t j = 0; j < cellLen;) {
+-            if (cell[j] == instance) {
+-                if (j < cellLen - 1) memmove(&cell[j], &cell[j + 1], (size_t) (cellLen - 1 - j) * sizeof(Instance*));
+-                arrsetlen(cell, cellLen - 1);
+-                removedAny = true;
+-                cellLen--;
+-            } else {
+-                j++;
+-            }
+-        }
+-    }
++    bool removedAny = arrlen(instance->collisionCells) > 0;
++    SpatialGridCells_removeTracked(grid->grid, grid->gridWidth, totalCells, instance->collisionCells, instance, nullptr);
+ 
+     // Some room transitions and destructions can leave stale grid entries even when
+     // collisionCells was cleared or never populated for the current grid. Fall back to
+     // a full-grid scan so the instance pointer is not left dangling in the spatial hash.
+-    repeat(totalCells, cellIndex) {
+-        Instance** cell = grid->grid[cellIndex];
+-        int32_t cellLen = (int32_t) arrlen(cell);
+-        for (int32_t j = 0; j < cellLen;) {
+-            if (cell[j] == instance) {
+-                if (j < cellLen - 1) memmove(&cell[j], &cell[j + 1], (size_t) (cellLen - 1 - j) * sizeof(Instance*));
+-                arrsetlen(cell, cellLen - 1);
+-                removedAny = true;
+-                cellLen--;
+-            } else {
+-                j++;
+-            }
+-        }
++    if (SpatialGridCells_removeEverywhere(grid->grid, totalCells, instance) > 0) removedAny = true;
++
++    if (removedAny) {
++        arrsetlen(instance->collisionCells, 0);
++        instance->spatialGridDirty = false;
+     }
++}
++
++// Twinport: removes an instance that stays alive (it moved, or was deactivated) from the cells it remembers, and scans
++// the whole grid only when that tracking turns out not to be exact (spatial_grid_cells.h). The scan of every cell for
++// every moving instance was a large part of the step in big rooms.
++static void removeLiveInstance(SpatialGrid* grid, Instance* instance) {
++    int32_t totalCells = (int32_t)grid->gridWidth * (int32_t)grid->gridHeight;
++    bool hadCells = arrlen(instance->collisionCells) > 0;
++    bool exact = SpatialGridCells_removeTracked(grid->grid, grid->gridWidth, totalCells, instance->collisionCells, instance, nullptr);
++    bool removedAny = hadCells;
++    if (!exact && SpatialGridCells_removeEverywhere(grid->grid, totalCells, instance) > 0) removedAny = true;
+ 
+     if (removedAny) {
+         arrsetlen(instance->collisionCells, 0);
+@@ -103,7 +91,7 @@ void SpatialGrid_syncGrid(Runner* runner, SpatialGrid* grid) {
+         instance->spatialGridDirty = false;
+ 
+         // Remove from old cells
+-        SpatialGrid_removeInstance(grid, instance);
++        removeLiveInstance(grid, instance);
+ 
+         InstanceBBox bbox = Collision_computeBBox(runner, instance);
+ 
+@@ -135,7 +123,9 @@ void SpatialGrid_markInstanceAsDirty(SpatialGrid* grid, Instance* dirtyInstance)
+     if (!dirtyInstance->active || dirtyInstance->destroyed) {
+         // Destroyed instances are updated instantly because, if we didn't, we would need to track the ID + all grids that the instance is in
+         // Guard against stale entries left behind by room transitions or earlier clears of collisionCells.
+-        SpatialGrid_removeInstance(grid, dirtyInstance);
++        // Twinport: a destroyed instance is about to be freed, so every cell is checked; a deactivated one lives on.
++        if (dirtyInstance->destroyed) SpatialGrid_removeInstance(grid, dirtyInstance);
++        else removeLiveInstance(grid, dirtyInstance);
+         return;
+     }
+ 
+diff --git a/src/spatial_grid_cells.h b/src/spatial_grid_cells.h
+new file mode 100644
+index 0000000..f6c9e73
+--- /dev/null
++++ b/src/spatial_grid_cells.h
+@@ -0,0 +1,70 @@
++#ifndef _BS_SPATIAL_GRID_CELLS_H_
++#define _BS_SPATIAL_GRID_CELLS_H_
++
++// Removing an instance from the spatial grid's cells (Twinport).
++// The grid is a flat array of stb_ds arrays, one per cell; an instance remembers the cells it was put in
++// (Instance.collisionCells, packed x << 16 | y). Removing it used to scan every cell of the grid every time, also for
++// each instance that merely moved: in a large room with many moving instances that scan was a large part of the step
++// (UFO 50's Golfaria: a 61x54 grid, scanned for every moving instance, every frame).
++// Now the remembered cells are tried first. When each of them held the instance exactly once the tracking was exact and
++// the instance is nowhere else; only otherwise does the caller fall back to the scan of every cell.
++// Include stb_ds.h first.
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#ifndef SPATIAL_GRID_CELL_ITEM
++#define SPATIAL_GRID_CELL_ITEM struct Instance*
++#endif
++
++// Removes every entry equal to item from one cell; returns how many there were.
++static inline int32_t SpatialGridCells_removeFromCell(SPATIAL_GRID_CELL_ITEM** cellSlot, SPATIAL_GRID_CELL_ITEM item) {
++    SPATIAL_GRID_CELL_ITEM* cell = *cellSlot;
++    int32_t cellLen = (int32_t) arrlen(cell);
++    int32_t removed = 0;
++    for (int32_t j = 0; j < cellLen;) {
++        if (cell[j] == item) {
++            if (j < cellLen - 1) memmove(&cell[j], &cell[j + 1], (size_t) (cellLen - 1 - j) * sizeof(SPATIAL_GRID_CELL_ITEM));
++            arrsetlen(cell, cellLen - 1);
++            removed++;
++            cellLen--;
++        } else {
++            j++;
++        }
++    }
++    *cellSlot = cell;
++    return removed;
++}
++
++// Removes item from the cells it remembers. Returns true when the tracking was exact (every remembered cell is in the
++// grid and held the item exactly once), so no other cell can hold it. With nothing remembered that is true as well:
++// collisionCells is only emptied together with a removal, or when the grid itself is replaced.
++// visitedCells (optional) is increased by the number of cells looked at.
++static inline bool SpatialGridCells_removeTracked(SPATIAL_GRID_CELL_ITEM** grid, int32_t gridWidth, int32_t totalCells, const int32_t* trackedCells, SPATIAL_GRID_CELL_ITEM item, int32_t* visitedCells) {
++    bool exact = true;
++    int32_t trackedCount = (int32_t) arrlen(trackedCells);
++    for (int32_t i = 0; i < trackedCount; i++) {
++        uint32_t packedCell = (uint32_t) trackedCells[i];
++        int32_t cellIndex = (int32_t) (packedCell & 0xFFFF) * gridWidth + (int32_t) (packedCell >> 16);
++        if ((int32_t) (packedCell >> 16) >= gridWidth || cellIndex < 0 || cellIndex >= totalCells) {
++            exact = false;
++            continue;
++        }
++        if (visitedCells != NULL) (*visitedCells)++;
++        if (SpatialGridCells_removeFromCell(&grid[cellIndex], item) != 1) exact = false;
++    }
++    return exact;
++}
++
++// Scans every cell. Returns how many entries were removed.
++static inline int32_t SpatialGridCells_removeEverywhere(SPATIAL_GRID_CELL_ITEM** grid, int32_t totalCells, SPATIAL_GRID_CELL_ITEM item) {
++    int32_t removed = 0;
++    for (int32_t cellIndex = 0; cellIndex < totalCells; cellIndex++) {
++        if (arrlen(grid[cellIndex]) == 0) continue;
++        removed += SpatialGridCells_removeFromCell(&grid[cellIndex], item);
++    }
++    return removed;
++}
++
++#endif /* _BS_SPATIAL_GRID_CELLS_H_ */
+diff --git a/tests/native/run_spatial_grid_cells_test.sh b/tests/native/run_spatial_grid_cells_test.sh
+new file mode 100755
+index 0000000..55459e5
+--- /dev/null
++++ b/tests/native/run_spatial_grid_cells_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native spatial-grid cell removal test with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/spatial_grid_cells_test"
++cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Isrc -Ivendor/stb/ds tests/native/spatial_grid_cells_test.c -o "$OUT"
++"$OUT"
+diff --git a/tests/native/spatial_grid_cells_test.c b/tests/native/spatial_grid_cells_test.c
+new file mode 100644
+index 0000000..4a1ddcf
+--- /dev/null
++++ b/tests/native/spatial_grid_cells_test.c
+@@ -0,0 +1,73 @@
++// Native test for removing an instance from the spatial grid's cells (src/spatial_grid_cells.h).
++// Run with tests/native/run_spatial_grid_cells_test.sh.
++#define STB_DS_IMPLEMENTATION
++#include "stb_ds.h"
++#define SPATIAL_GRID_CELL_ITEM int*
++#include "spatial_grid_cells.h"
++#include <stdio.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++#define GRID_W 4
++#define GRID_H 3
++#define CELLS (GRID_W * GRID_H)
++
++static int countIn(int*** grid, int* item) {
++    int n = 0;
++    for (int c = 0; c < CELLS; c++) for (int i = 0; i < (int) arrlen(grid[c]); i++) if (grid[c][i] == item) n++;
++    return n;
++}
++
++// Packed like SpatialGrid_packGridCoordinates: x in the high 16 bits, y in the low 16.
++static int32_t packed(int x, int y) { return (int32_t) (((uint32_t) x << 16) | (uint32_t) y); }
++
++int main(void) {
++    int a = 1, b = 2;
++    int** grid[CELLS] = {0};
++    int32_t* tracked = NULL;
++    int32_t visited = 0;
++
++    // a sits in cells (1,1) and (2,1), tracked; b shares (1,1).
++    arrput(grid[1 * GRID_W + 1], &a); arrput(grid[1 * GRID_W + 2], &a); arrput(grid[1 * GRID_W + 1], &b);
++    arrput(tracked, packed(1, 1)); arrput(tracked, packed(2, 1));
++
++    // Accurate tracking: a is removed from its two cells only, and the caller is told no full scan is needed.
++    CHECK(SpatialGridCells_removeTracked(grid, GRID_W, CELLS, tracked, &a, &visited) == true);
++    CHECK(visited == 2);
++    CHECK(countIn(grid, &a) == 0 && countIn(grid, &b) == 1);
++
++    // Nothing tracked (an instance that was never put in this grid): nothing to do, no full scan asked for.
++    arrsetlen(tracked, 0);
++    visited = 0;
++    CHECK(SpatialGridCells_removeTracked(grid, GRID_W, CELLS, tracked, &a, &visited) == true);
++    CHECK(visited == 0);
++
++    // Tracking that does not match the grid (cells of another room's grid, a cell out of range): the caller must scan.
++    arrput(grid[0], &a);
++    arrput(tracked, packed(3, 2));
++    CHECK(SpatialGridCells_removeTracked(grid, GRID_W, CELLS, tracked, &a, &visited) == false);
++    CHECK(countIn(grid, &a) == 1);
++    arrsetlen(tracked, 0);
++    arrput(tracked, packed(9, 9));
++    CHECK(SpatialGridCells_removeTracked(grid, GRID_W, CELLS, tracked, &a, &visited) == false);
++
++    // The full scan removes every entry, also a duplicate in one cell, and leaves the others.
++    arrput(grid[0], &a); arrput(grid[CELLS - 1], &a);
++    CHECK(countIn(grid, &a) == 3);
++    CHECK(SpatialGridCells_removeEverywhere(grid, CELLS, &a) == 3);
++    CHECK(countIn(grid, &a) == 0 && countIn(grid, &b) == 1);
++    CHECK(SpatialGridCells_removeEverywhere(grid, CELLS, &a) == 0);
++
++    // A tracked cell that holds the instance twice is cleaned, but the tracking was not exact: scan.
++    arrsetlen(tracked, 0);
++    arrput(grid[5], &a); arrput(grid[5], &a);
++    arrput(tracked, packed(1, 1));
++    CHECK(SpatialGridCells_removeTracked(grid, GRID_W, CELLS, tracked, &a, &visited) == false);
++    CHECK(countIn(grid, &a) == 0);
++
++    for (int c = 0; c < CELLS; c++) arrfree(grid[c]);
++    arrfree(tracked);
++    if (failures == 0) printf("spatial_grid_cells_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+-- 
+2.50.1 (Apple Git-155)
+
