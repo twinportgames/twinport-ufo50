@@ -1,0 +1,28 @@
+# Every inline input token in the pinned build's text (ext/<LANGUAGE>/N_Text.json, all 7 languages, and the string constants of
+# data.win's code), and the frame of the pad icon sprites (sJoyIcons*) the game's scrDrawTextInput draws for it with a pad in use
+# and the default pad map. Columns: token, frame, where it is used. Listed by tools outside this repo; tokens only, no game text.
+[U	0	controls
+[D	1	controls
+[L	2	controls
+[R	3	controls
+[1	6	controls
+[2	4	controls
+[U:	0	controls
+[D:	1	controls
+[L:	2	controls
+[R:	3	controls
+[1:	6	controls
+[2:	4	controls
+[1]	6	in-game text, code
+[2]	4	in-game text, code
+[1]:	6	code
+[2]:	4	code
+[U]	0	code
+[D]	1	code
+[L]	2	code
+[R]	3	code
+[E]	13	code
+{U}	0	in-game text, code
+{D}	1	in-game text, code
+{L}	2	in-game text, code
+{R}	3	in-game text, code
