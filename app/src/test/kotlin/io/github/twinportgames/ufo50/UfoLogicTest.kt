@@ -4,23 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TabStripTest {
-    @Test fun touchesMapToTheirTab() {
-        assertEquals(Tab.INFO, TabStrip.hit(10, 230))
-        assertEquals(Tab.CONTROLS, TabStrip.hit(TabStrip.x0(1) + 50, 225))
-        assertEquals(Tab.SHELF, TabStrip.hit(TabStrip.x1(2), TabStrip.Y1))
-        assertEquals(Tab.INFO, TabStrip.hit(TabStrip.x0(0), TabStrip.Y0))
+    @Test fun touchesMapToTheirSlot() {
+        assertEquals(0, TabStrip.slot(10, 230))
+        assertEquals(1, TabStrip.slot(TabStrip.x0(1) + 50, 225))
+        assertEquals(2, TabStrip.slot(TabStrip.x1(2), TabStrip.Y1))
+        assertEquals(0, TabStrip.slot(TabStrip.x0(0), TabStrip.Y0))
     }
 
     @Test fun gapsAndTheRestOfTheScreenAreNotTabs() {
-        assertNull(TabStrip.hit(TabStrip.x1(0) + 1, 230)) // the gap between two tabs
-        assertNull(TabStrip.hit(0, 230)); assertNull(TabStrip.hit(319, 230))
-        assertNull(TabStrip.hit(50, TabStrip.Y0 - 1)); assertNull(TabStrip.hit(50, 100))
-        assertNull(TabStrip.hit(50, TabStrip.Y1 + 1))
+        assertNull(TabStrip.slot(TabStrip.x1(0) + 1, 230)) // the gap between two tabs
+        assertNull(TabStrip.slot(0, 230)); assertNull(TabStrip.slot(319, 230))
+        assertNull(TabStrip.slot(50, TabStrip.Y0 - 1)); assertNull(TabStrip.slot(50, 100))
+        assertNull(TabStrip.slot(50, TabStrip.Y1 + 1))
     }
 
     @Test fun tabsDoNotOverlapAndFitTheCanvas() {
         for (i in 0..1) assertTrue(TabStrip.x1(i) < TabStrip.x0(i + 1))
         assertTrue(TabStrip.x1(2) < 320)
+        // every label fits its button at the game's 8 px font, inside the 3 px border and a pixel of air each side
+        for (t in Tab.values()) assertTrue(t.label, t.label.length * 8 <= TabStrip.W - 8)
     }
 
     @Test fun headerLayoutsFillTheWidthWithAndWithoutFps() {

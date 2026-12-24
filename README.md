@@ -30,7 +30,7 @@ About 480 MB of free space is needed for the game data (it goes to the SD card w
 
 - **Controller:** passed to the game as a real gamepad, so UFO 50 shows its own controller prompts (ADR 0014). In the launcher the D-pad and the left stick move up and down the lists (wrapping), A chooses and B goes back; touch works too.
 - **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game.
-- **Companion screen** (second display, touch only): three tabs: SHELF (the cartridges, which you can scroll and flick, with a RANDOM button), and INFO and CONTROLS for the cartridge you are on. It shows only what the game itself would show. In the launcher the second screen shows the logo and a cartridge you can spin. Everything is drawn from your own game files at run time.
+- **Companion screen** (second display, touch only): three tabs. In the hub: SHELF (the cartridges, which you can scroll and flick, with a RANDOM button), and INFO and CONTROLS for the cartridge you are on. While a game runs: PLAYING (its cartridge, a session clock, its controls, its goals and its records on one page), INFO, and WINS (the hub info panel's WINS, GARDEN, TIME SPENT and STATISTICS pages). It shows only what the game itself would show. In the launcher the second screen shows the logo and a cartridge you can spin. Everything is drawn from your own game files at run time.
 - **Single screen:** everything works with one display; the companion becomes a drawer over the game.
 - **Settings:** an optional FPS counter. **REMOVE GAME DATA** keeps your saves.
 

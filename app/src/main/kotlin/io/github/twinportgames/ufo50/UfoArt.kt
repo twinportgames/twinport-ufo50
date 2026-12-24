@@ -60,6 +60,8 @@ class UfoArt(
     private val infoBar: Frame, private val corner: Frame, private val edge: Frame,
     val bodies: List<Bitmap>, private val graphics: List<Frame>, val webs: List<Bitmap>,
     val infoIcons: List<Bitmap>, private val joySets: Map<PadGlyphs.IconSet, List<Bitmap>>,
+    /** sWinIcons, 8x8, drawn inside a text cell: 1 trophy (gold), 2 cherry, 3 garden gift, 4 the check mark of a given gift. */
+    val winIcons: List<Bitmap>,
 ) {
     /** Frame [frame] of the pad icon set [set]; a set the data.win does not hold falls back to the Generic one, which always loads. */
     fun joyIcon(set: PadGlyphs.IconSet, frame: Int): Bitmap? = (joySets[set] ?: joySets[PadGlyphs.IconSet.GENERIC])?.getOrNull(frame)
@@ -103,9 +105,10 @@ class UfoArt(
 
     /**
      * A cartridge: the purple body with label [n] (30x34), with cobweb frame [web] (sIconCobwebFull, 0..5, see [Cobweb]) or none when [web] < 0.
+     * [win] picks the body as the hub does (oIcon draws sIconEmpty by winStatus): 0 plain, 1 gold, 2 cherry.
      */
-    fun cartridge(n: Int, lit: Boolean, web: Int): Bitmap = carts.getOrPut(n * 16 + (if (lit) 8 else 0) + (web + 1)) {
-        val out = bodies[1].copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out)
+    fun cartridge(n: Int, lit: Boolean, web: Int, win: Int = 0): Bitmap = carts.getOrPut(win.coerceIn(0, 2) * 4096 + n * 16 + (if (lit) 8 else 0) + (web + 1)) {
+        val out = bodies[1 + win.coerceIn(0, 2)].copy(Bitmap.Config.ARGB_8888, true); val c = Canvas(out)
         c.drawBitmap(label(n, lit), 3f, 3f, null)
         if (web >= 0) c.drawBitmap(webs[web % webs.size], 0f, 0f, null)
         out
@@ -116,7 +119,7 @@ class UfoArt(
         const val UFO50 = 6303; const val LIBRARY_BG = 6105; const val PAUSE_BG = 6127; const val MENU_HAND = 6112; const val MENU_ARROW = 6107
         const val FONT_TALL = 6061; const val FONT_DEFAULT = 6048; const val FONT_PLAIN = 6050; const val INFO_BAR = 6086
         const val BORDER = 6110; const val ICON_EMPTY = 6082; const val ICON_GRAPHICS = 6083; const val COBWEB_FULL = 6080
-        const val INFO_ICONS = 6088
+        const val INFO_ICONS = 6088; const val WIN_ICONS = 6319
         const val GAMES = 50
 
         private fun frame(read: SpriteReader, sprite: Int, index: Int, w: Int, h: Int): Frame? {
@@ -166,6 +169,7 @@ class UfoArt(
                 webs = (bmp(COBWEB_FULL, 0, 32, 36) ?: return null).let { first -> listOf(first) + (1 until Cobweb.FRAMES).map { bmp(COBWEB_FULL, it, 32, 36) ?: first } },
                 infoIcons = (0 until 14).map { bmp(INFO_ICONS, it, 18, 9) ?: return null },
                 joySets = joySets(::bmp) ?: return null,
+                winIcons = (0 until 5).map { bmp(WIN_ICONS, it, 8, 8) ?: return null },
             )
         }
     }
