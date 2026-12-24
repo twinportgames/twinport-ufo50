@@ -12,25 +12,88 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** The companion tabs (user, 2026-12-20: all three options, as tabs), and WINS between INFO and CONTROLS (richness mock, provisional pick P6). */
-enum class Tab(val label: String) { INFO("INFO"), WINS("WINS"), CONTROLS("CONTROLS"), SHELF("SHELF") }
+/**
+ * The companion tabs. The strip always holds three: INFO, CONTROLS and SHELF with the hub (user, 2026-12-20), and PLAYING, INFO and
+ * WINS while a game runs (user-approved mock, 2026-12-24: PLAYING takes SHELF's slot; SHELF returns with the hub).
+ */
+enum class Tab(val label: String) { INFO("INFO"), CONTROLS("CONTROLS"), SHELF("SHELF"), PLAYING("PLAYING"), WINS("WINS") }
 
 /**
- * The companion's tab strip on its 320x240 canvas, shared by drawing and touch tests: four 76x18 buttons along the bottom edge
- * (CONTROLS, the longest label, still fits at the game's 8 px font; a fifth tab would not).
+ * The companion's tab strip on its 320x240 canvas, shared by drawing and touch tests: three 101x18 buttons along the bottom edge.
  * Every other screen element lives above [TOP_OF_STRIP].
  */
 object TabStrip {
-    const val Y0 = 222; const val Y1 = 239; const val W = 76; const val STEP = 78; const val X0 = 4
+    const val Y0 = 222; const val Y1 = 239; const val W = 101; const val STEP = 104; const val X0 = 4
     const val TOP_OF_STRIP = Y0 - 2
+    const val SLOTS = 3
 
     fun x0(i: Int) = X0 + i * STEP
     fun x1(i: Int) = x0(i) + W - 1
 
-    /** The tab under a canvas point, or null for the gaps and everything above the strip. */
-    fun hit(x: Int, y: Int): Tab? {
+    /** The slot (0..2) under a canvas point, or null for the gaps and everything above the strip. Which tab a slot holds: [CompanionTabs]. */
+    fun slot(x: Int, y: Int): Int? {
         if (y < Y0 || y > Y1) return null
-        return Tab.values().firstOrNull { x in x0(it.ordinal)..x1(it.ordinal) }
+        return (0 until SLOTS).firstOrNull { x in x0(it)..x1(it) }
+    }
+}
+
+/**
+ * Which tabs the strip holds. A game is running once the hub's object (oLibrary) is gone and the card knows its game; the game's own
+ * pause menu counts as the game. The game's title and profile screens run inside oLibrary with the icons gone: they are not a game.
+ */
+object CompanionTabs {
+    private val HUB = listOf(Tab.INFO, Tab.CONTROLS, Tab.SHELF)
+    private val GAME = listOf(Tab.PLAYING, Tab.INFO, Tab.WINS)
+    fun strip(inGame: Boolean): List<Tab> = if (inGame) GAME else HUB
+    fun inGame(library: Boolean, cardKnown: Boolean) = !library && cardKnown
+}
+
+/** The tab chosen on each strip. The hub opens on the cartridges (user, 2026-12-22); every game opens on PLAYING. */
+class TabChoice {
+    private var hub = Tab.SHELF
+    private var game = Tab.PLAYING
+    fun shown(inGame: Boolean) = if (inGame) game else hub
+    fun tap(slot: Int, inGame: Boolean) {
+        val t = CompanionTabs.strip(inGame).getOrNull(slot) ?: return
+        if (inGame) game = t else hub = t
+    }
+    fun gameStarted() { game = Tab.PLAYING }
+}
+
+/**
+ * SESSION on the PLAYING card: our own clock for the game being played, host-side only. It starts at zero when the hub closes into a
+ * game and adds the time between readings while the game runs. A paused runner publishes no readings, so a long gap adds [CAP_MS]
+ * at most and paused time is not counted. Back in the hub the value stays until the next game starts.
+ */
+class SessionClock {
+    var ms = 0L; private set
+    private var running = false
+    private var last = 0L
+
+    /** One reading at [nowMs] (a monotonic clock). True when this reading starts a new session. */
+    fun offer(inGame: Boolean, nowMs: Long): Boolean {
+        if (!inGame) { running = false; return false }
+        if (!running) { running = true; ms = 0; last = nowMs; return true }
+        ms += (nowMs - last).coerceIn(0, CAP_MS); last = nowMs
+        return false
+    }
+
+    companion object {
+        /** Readings come about every 200 ms; anything longer than this is a pause. */
+        const val CAP_MS = 1000L
+        /** h:mm:ss, hours unpadded, as the game writes its own play time. */
+        fun format(ms: Long): String { val s = ms / 1000; return "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) }
+    }
+}
+
+/** Keeps the last value read for a key, so a reading that brings nothing (the runner paused, a read still queued) never empties the card. */
+class LastGood<T : Any> {
+    private var key: Any? = null
+    private var value: T? = null
+    fun offer(key: Any, fresh: T?): T? {
+        if (key != this.key) { this.key = key; value = null }
+        if (fresh != null) value = fresh
+        return value
     }
 }
 
@@ -407,7 +470,9 @@ object HubProbe {
      * [cursor] and the ids in [order] are game ids 0..49; [base] is what the game adds to them (the smallest iconID it uses, 0 or 1), so
      * a write to the game is `gameId + base`. [order] is null until all 50 icons have been read.
      */
-    class State(val up: Boolean, val cursor: Int?, val order: HubOrder?, val base: Int, val mono: IntArray? = null, val played: BooleanArray? = null) {
+    class State(val up: Boolean, val cursor: Int?, val order: HubOrder?, val base: Int, val mono: IntArray? = null, val played: BooleanArray? = null,
+                /** An oLibrary instance exists: the hub, or the title and profile screens that run inside it. False in a game. */
+                val library: Boolean = up) {
         val orderKnown get() = up && order != null
         fun toGameValue(gameId: Int) = gameId + base
     }
@@ -457,11 +522,12 @@ object HubProbe {
     fun parse(globals: DoubleArray, presence: IntArray, icons: DoubleArray = DoubleArray(0)): State {
         val o = orderFromIcons(icons)
         // The game's title and profile screens run inside oLibrary too, with the icons gone: the hub is up only with its 50 icons readable.
-        val up = (presence.firstOrNull()?.let { it > 0 } ?: false) && o != null
+        val library = presence.firstOrNull()?.let { it > 0 } ?: false
+        val up = library && o != null
         val base = o?.first ?: 0
         val cursor = globals.getOrNull(0)?.takeIf { !it.isNaN() && !it.isInfinite() }?.toInt()?.minus(base)?.takeIf { it in 0 until HubOrder.GAMES }
         val l = if (o != null) labelsFromIcons(icons) else null
-        return State(up, cursor, o?.let { visibleOrder(icons, it) }, base, l?.first, l?.second)
+        return State(up, cursor, o?.let { visibleOrder(icons, it) }, base, l?.first, l?.second, library)
     }
 }
 

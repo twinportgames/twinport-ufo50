@@ -30,13 +30,17 @@ interface CompanionHost {
 }
 
 /**
- * The companion screen (touch-only, ADR 0015): one native 320x240 canvas at a whole-number scale (ADR 0012) with four tabs, INFO,
- * WINS, CONTROLS and SHELF, in the game's own art read at run time. There is no PAUSE button and no FPS button: the FPS counter is shown
- * as part of the layout when the launcher's FPS option is on. The controller always drives the game.
+ * The companion screen (touch-only, ADR 0015): one native 320x240 canvas at a whole-number scale (ADR 0012) with three tabs in the
+ * game's own art read at run time: INFO, CONTROLS and SHELF with the hub, and PLAYING, INFO and WINS while a game runs. There is no
+ * PAUSE button and no FPS button: the FPS counter is shown as part of the layout when the launcher's FPS option is on. The controller
+ * always drives the game.
  */
 class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val shelf = ShelfModel()
-    private var tab = Tab.SHELF // the cartridges first (user, 2026-12-22); INFO and CONTROLS are a tap away
+    private val tabs = TabChoice() // the hub opens on the cartridges (user, 2026-12-22), a game on PLAYING
+    private val session = SessionClock()
+    private val inGame get() = CompanionTabs.inGame(hub.library, card.known)
+    private val tab get() = tabs.shown(inGame)
     private var hub = HubProbe.State(false, null, null, 0)
     private val card = CompanionCard() // the game the card shows once the hub is gone (in the game and its menus)
     private var fps = 0
@@ -59,11 +63,13 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         fps = card.fps(s.fps)
         hub = HubProbe.parse(s.globals, s.presence, s.icons)
         card.offer(hub)
+        if (session.offer(inGame, android.os.SystemClock.elapsedRealtime())) tabs.gameStarted()
         hub.mono?.let { mono = it }
         hub.played?.let { played = it }
         pad = host.padLayout()
-        profile = HubProbe.profile(s.globals)
-        if (tab == Tab.WINS && hub.up) profile?.let { save.refresh(java.io.File(host.savesDir(), UfoSave.fileName(it))) }
+        HubProbe.profile(s.globals)?.let { profile = it } // the last one read stays
+        // The game's own panel reads the save each time it opens; in a game the card reads it on every reading (a stat, a parse on change).
+        if (inGame) refreshSave()
         s.arrays.getOrNull(0)?.takeIf { !it.isNaN() }?.let { joyType = it.toInt() }
         orderDebounce.offer(hub.order?.ids)?.let { ids ->
             // A new sort or filter: the visible set, centred on the hub's own selection in one step (no slide from the old place).
@@ -71,7 +77,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         }
         val c = hub.cursor
         if (hub.up && c != null) { shelf.followCursor(c); shelf.shown(c)?.let { show(it) } }
-        if (hub.up) preloadTexts()
+        if (hub.up) { preloadTexts(); host.winsText(card.iconId(shownGame)) } // the goals' words are asked for before the game starts
         v.invalidate(); v.kick()
     }
 
@@ -94,12 +100,20 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     }
     private var preloadNext = 0
 
-    /** The WINS tab's lines for [game], from the game's own words and the profile's save as it is on disk now; null until the words are read. */
-    private fun winsContent(game: Int): WinsContent? {
-        val t = host.winsText(card.iconId(game)) ?: return null
-        return wins.get(t, save.values, save.version) { WinsPage.build(WinsSource(t.gameId, save.values, t.game, t.hub, t.giftName)) }
+    /** global.currFile reads NaN in some rooms: the last profile read stays. */
+    private fun refreshSave() { profile?.let { save.refresh(java.io.File(host.savesDir(), UfoSave.fileName(it))) } }
+
+    /**
+     * The hub info panel's lines for [game], from the game's own words and the profile's save as it is on disk now, built by [build]
+     * (the WINS tab's width or the PLAYING card's). Until the words are read, and whenever a read brings nothing, the last ones built
+     * for this game stay (never a blank panel once a game is known).
+     */
+    private fun winsContent(game: Int, cache: WinsCache, kept: LastGood<WinsContent>, build: (WinsSource) -> WinsContent): WinsContent? {
+        val t = host.winsText(card.iconId(game))
+        return kept.offer(game, t?.let { cache.get(it, save.values, save.version) { build(WinsSource(it.gameId, save.values, it.game, it.hub, it.giftName)) } })
     }
-    private val wins = WinsCache()
+    private val winsCache = WinsCache(); private val winsKept = LastGood<WinsContent>()
+    private val playingCache = WinsCache(); private val playingKept = LastGood<WinsContent>()
 
     private inner class CompanionView(context: Context) : NativeView(context, NativeFit.COMP_W, NativeFit.COMP_H) {
         private var last = 0L
@@ -119,15 +133,17 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             val a = UfoArtStore.art
             if (a == null) { if (UfoArtStore.settled) UfoScreens.ownCompanionStatus(p, "UFO 50", null); return }
             val shown = fps.takeIf { host.fpsEnabled() }
+            val tab = this@UfoCompanion.tab
             UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, pad = pad, joyType = joyType, cardKnown = card.known,
-                wins = if (tab == Tab.WINS && hub.up) winsContent(shownGame) else null))
+                wins = if (tab == Tab.WINS) winsContent(shownGame, winsCache, winsKept) { WinsPage.build(it) } else null,
+                playing = if (tab == Tab.PLAYING) PlayingCard.build(host.gameText(card.iconId(shownGame)), winsContent(shownGame, playingCache, playingKept) { PlayingCard.wins(it) }, session.ms) else null,
+                inGame = inGame))
         }
 
         override fun onHit(id: Int) {
-            if (id in UfoLayout.ID_TAB until UfoLayout.ID_TAB + Tab.values().size) {
-                tab = Tab.values()[id - UfoLayout.ID_TAB]
-                // WINS reads the save as it is now, before its first frame (no flash of an empty page).
-                if (tab == Tab.WINS) profile?.let { save.refresh(java.io.File(host.savesDir(), UfoSave.fileName(it))) }
+            if (id in UfoLayout.ID_TAB until UfoLayout.ID_TAB + TabStrip.SLOTS) {
+                tabs.tap(id - UfoLayout.ID_TAB, inGame)
+                if (inGame) refreshSave() // the save as it is now, before the tab's first frame
                 invalidate(); kick()
             }
             if (id == UfoLayout.ID_RANDOM && tab == Tab.SHELF && hub.up) rollRandom()
@@ -152,7 +168,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             if (action == MotionEvent.ACTION_DOWN) {
                 // Only a touch that starts on the shelf (not on a tab, not on the header) belongs to it.
                 // Outside the hub the shelf stays on the game being played: a tap there would swap INFO to a game that is not running.
-                shelfTouch = hub.up && tab == Tab.SHELF && TabStrip.hit(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP && !RandomButton.contains(x, y)
+                shelfTouch = hub.up && tab == Tab.SHELF && TabStrip.slot(x, y) == null && y in SHELF_TOP until TabStrip.TOP_OF_STRIP && !RandomButton.contains(x, y)
                 if (!shelfTouch) return false
                 shelf.down(x, tMs)
             } else {
@@ -180,8 +196,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
 }
 
 /**
- * The profile's save file as last read. The game's own info panel reads the file again each time it opens, so the WINS tab does the
- * same: [refresh] is called on every reading while the tab shows and parses only when the file's time or size changed.
+ * The profile's save file as last read. The game's own info panel reads the file again each time it opens, so the companion does the
+ * same: [refresh] is called on every reading while a game runs and parses only when the file's time or size changed.
  */
 class SaveFile {
     var values: Map<String, String> = emptyMap(); private set
@@ -189,12 +205,19 @@ class SaveFile {
     var version = 0; private set
     private var stamp = ""
 
+    private var path = ""
+
+    /**
+     * A file that cannot be read as a save right now (the game is writing it) keeps the last good values and is tried again on the next
+     * call. Another file (another profile) starts empty.
+     */
     fun refresh(file: java.io.File) {
         val now = if (file.isFile) "${file.path}:${file.lastModified()}:${file.length()}" else "${file.path}:none"
         if (now == stamp) return
-        stamp = now
-        values = (if (file.isFile) try { UfoSave.parse(file.readText()) } catch (e: java.io.IOException) { null } else null) ?: emptyMap()
-        version++
+        if (file.path != path) { path = file.path; values = emptyMap(); version++ }
+        if (!file.isFile) { stamp = now; return } // no save yet (a new profile), or it is being replaced: what was read stays
+        val read = try { UfoSave.parse(file.readText()) } catch (e: java.io.IOException) { null } ?: return
+        stamp = now; values = read; version++
     }
 }
 

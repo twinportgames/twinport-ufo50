@@ -38,36 +38,31 @@ class PlayingCardTest {
 
     @Test fun theSessionStartsWhenTheHubClosesIntoAGame() {
         val c = SessionClock()
-        assertFalse(c.offer(hubUp = true, nowMs = 1_000)); assertEquals(0, c.ms)
-        assertTrue("a new session", c.offer(hubUp = false, nowMs = 1_200)); assertEquals(0, c.ms)
-        assertFalse(c.offer(hubUp = false, nowMs = 1_400)); assertEquals(200, c.ms)
-        c.offer(hubUp = false, nowMs = 1_600); assertEquals(400, c.ms)
+        assertFalse(c.offer(inGame = false, nowMs = 1_000)); assertEquals(0, c.ms)
+        assertTrue("a new session", c.offer(inGame = true, nowMs = 1_200)); assertEquals(0, c.ms)
+        assertFalse(c.offer(inGame = true, nowMs = 1_400)); assertEquals(200, c.ms)
+        c.offer(inGame = true, nowMs = 1_600); assertEquals(400, c.ms)
     }
 
     @Test fun timeWhileTheRunnerIsPausedIsNotCounted() {
         val c = SessionClock()
-        c.offer(true, 0); c.offer(false, 200); c.offer(false, 400)
+        c.offer(false, 0); c.offer(true, 200); c.offer(true, 400)
         // The runner was paused for ten minutes: no reading came. The next one adds one reading's worth at most.
-        c.offer(false, 600_400)
+        c.offer(true, 600_400)
         assertEquals(200 + SessionClock.CAP_MS, c.ms)
-        c.offer(false, 600_600); assertEquals(400 + SessionClock.CAP_MS, c.ms)
+        c.offer(true, 600_600); assertEquals(400 + SessionClock.CAP_MS, c.ms)
     }
 
     @Test fun aNewGameFromTheHubStartsANewSession() {
         val c = SessionClock()
-        c.offer(true, 0); c.offer(false, 200); c.offer(false, 400); c.offer(false, 600)
-        c.offer(true, 800); assertEquals("back in the hub the value stays", 400, c.ms)
-        assertTrue(c.offer(false, 1_000)); assertEquals(0, c.ms)
-    }
-
-    @Test fun beforeTheHubHasBeenSeenNoSessionRuns() {
-        val c = SessionClock()
-        assertFalse(c.offer(false, 0)); assertFalse(c.offer(false, 500)); assertEquals(0, c.ms)
+        c.offer(false, 0); c.offer(true, 200); c.offer(true, 400); c.offer(true, 600)
+        c.offer(false, 800); assertEquals("back in the hub the value stays", 400, c.ms)
+        assertTrue(c.offer(true, 1_000)); assertEquals(0, c.ms)
     }
 
     @Test fun aClockThatGoesBackAddsNothing() {
         val c = SessionClock()
-        c.offer(true, 0); c.offer(false, 1_000); c.offer(false, 900)
+        c.offer(false, 0); c.offer(true, 1_000); c.offer(true, 900)
         assertEquals(0, c.ms)
     }
 
@@ -89,11 +84,24 @@ class PlayingCardTest {
         assertEquals("PLAYING", Tab.PLAYING.label)
     }
 
-    @Test fun aGameIsRunningOnceTheHubIsGoneAndTheCardKnowsItsGame() {
-        assertTrue(CompanionTabs.inGame(hubUp = false, cardKnown = true))
-        assertFalse("the hub", CompanionTabs.inGame(hubUp = true, cardKnown = true))
-        assertFalse("before the hub: the intro", CompanionTabs.inGame(hubUp = false, cardKnown = false))
+    /** 50 icons ten to a row, ids from 1. */
+    private val icons = DoubleArray(300).also { a ->
+        for (k in 0 until 50) { a[k * 6] = k + 1.0; a[k * 6 + 1] = 16.0 + 36.0 * (k % 10); a[k * 6 + 2] = 8.0 + 38.0 * (k / 10); a[k * 6 + 3] = k + 1.0 }
+    }
+
+    @Test fun aGameIsRunningOnceTheHubsObjectIsGoneAndTheCardKnowsItsGame() {
+        val hubUp = HubProbe.parse(doubleArrayOf(5.0), intArrayOf(1), icons)
+        val profileScreen = HubProbe.parse(doubleArrayOf(5.0), intArrayOf(1)) // oLibrary runs the title and profile screens, its icons gone
+        val game = HubProbe.parse(doubleArrayOf(5.0), intArrayOf(0))
+        assertTrue(hubUp.up); assertTrue(hubUp.library)
+        assertFalse(profileScreen.up); assertTrue(profileScreen.library)
+        assertFalse(game.up); assertFalse(game.library)
+        assertTrue(CompanionTabs.inGame(game.library, cardKnown = true))
+        assertFalse("the hub", CompanionTabs.inGame(hubUp.library, cardKnown = true))
+        assertFalse("the profile screen is not a game", CompanionTabs.inGame(profileScreen.library, cardKnown = true))
+        assertFalse("before the hub: the intro", CompanionTabs.inGame(game.library, cardKnown = false))
         assertTrue(CompanionModel(hubUp = false, cardKnown = true).inGame)
+        assertFalse(CompanionModel(hubUp = false, cardKnown = true, inGame = false).inGame)
     }
 
     @Test fun eachStripKeepsItsOwnChoiceAndAGameOpensOnPlaying() {
@@ -195,8 +203,24 @@ class PlayingCardTest {
         assertEquals(label.y + 10, value.y); assertEquals(306 - 32, value.x)
     }
 
-    @Test fun aControlLineEndsInsideThePanel() {
-        val pieces = PlayingLayout.controlPieces("[U/[D/[L/[R: MOVE THE CURSOR AROUND THE MAP", PlayingLayout.X)
+    @Test fun aControlLineWiderThanTheColumnBreaksAtASpace() {
+        assertEquals(listOf("[2: JUMP"), PlayingLayout.wrapControl("[2: JUMP"))
+        assertEquals(listOf("DOUBLE TAP [1: SECONDARY", "WEAPON"), PlayingLayout.wrapControl("DOUBLE TAP [1: SECONDARY WEAPON"))
+        assertEquals(listOf("UNITS CAN MOVE UP,", "DOWN, AND BACK."), PlayingLayout.wrapControl("UNITS CAN MOVE UP, DOWN, AND BACK."))
+        for (row in PlayingLayout.wrapControl("[U: VIEW OPPONENT'S STATUS (2P ONLY)")) assertTrue(row, ControlText.width(row) <= PlayingLayout.RIGHT - PlayingLayout.X)
+    }
+
+    @Test fun controlsShowWholeLinesInFourRowsAtMost() {
+        val two = listOf("UNITS CAN MOVE UP, DOWN, AND BACK.", "UNITS CAN SWAP WITH FRIENDLY UNITS.", "[1: SELECT")
+        assertEquals(listOf("UNITS CAN MOVE UP,", "DOWN, AND BACK.", "UNITS CAN SWAP WITH", "FRIENDLY UNITS."), PlayingLayout.controlRows(two))
+        // A wrapped line that would be cut in half is left out whole.
+        assertEquals(listOf("[1: A", "[2: B", "[S: C"), PlayingLayout.controlRows(listOf("[1: A", "[2: B", "[S: C", "UNITS CAN MOVE UP, DOWN, AND BACK.")))
+        val ops = PlayingLayout.ops(PlayingCard.build(GameText("X", 1984, null, null, two), null, 0))
+        assertEquals(listOf(50, 62, 74, 86), ops.filterIsInstance<PlayingOp.Control>().map { it.y })
+    }
+
+    @Test fun aWordWiderThanTheColumnIsCutAtThePanelsEdge() {
+        val pieces = PlayingLayout.controlPieces("[U/[D/[L/[R:ABCDEFGHIJKLMNOPQRSTUVWXYZ", PlayingLayout.X)
         assertTrue(pieces.isNotEmpty())
         for (p in pieces) assertTrue("$p", p.x + (if (p.icon != null) 16 else 8 * p.text.length) <= PlayingLayout.RIGHT)
         assertEquals(ControlText.layout("[2: JUMP", 118), PlayingLayout.controlPieces("[2: JUMP", 118))

@@ -27,6 +27,8 @@ class CompanionModel(
     val joyType: Int? = null,           // the game's own pad icon set (global.joyType[0]), null when not read
     val cardKnown: Boolean = hubUp,     // the card has a game: the hub's, or the one being played (its menus included) once the hub is gone
     val wins: WinsContent? = null,      // the WINS tab's lines for the selected game, null until read
+    val playing: PlayingContent? = null, // the PLAYING card of the game being played
+    val inGame: Boolean = !hubUp && cardKnown, // a game is running (its own pause menu included): the strip is PLAYING / INFO / WINS
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -172,12 +174,13 @@ object UfoScreens {
         if (fps != null) infoSegment(p, a, xs[2], 4, ws[2], fpsLabel(fps), YELLOW)
     }
 
-    private fun tabs(p: Pen, a: UfoArt, sel: Tab) {
-        for (t in Tab.values()) {
-            val x0 = TabStrip.x0(t.ordinal)
+    /** The strip's three tabs; a touch target's id is its slot (which tab that is depends on the strip, see [CompanionTabs]). */
+    private fun tabs(p: Pen, a: UfoArt, strip: List<Tab>, sel: Tab) {
+        strip.forEachIndexed { i, t ->
+            val x0 = TabStrip.x0(i)
             panel(p, a, x0, TabStrip.Y0, x0 + TabStrip.W, TabStrip.Y1 + 1)
             textCenter(p, a.normal, x0 + TabStrip.W / 2, TabStrip.Y0 + 6, t.label, if (t == sel) YELLOW else DIM)
-            p.hit(x0, TabStrip.Y0, TabStrip.x1(t.ordinal), TabStrip.Y1, UfoLayout.ID_TAB + t.ordinal)
+            p.hit(x0, TabStrip.Y0, TabStrip.x1(i), TabStrip.Y1, UfoLayout.ID_TAB + i)
         }
     }
 
@@ -188,8 +191,9 @@ object UfoScreens {
             Tab.WINS -> wins(p, a, m, w, h)
             Tab.CONTROLS -> controls(p, a, m, w, h)
             Tab.SHELF -> shelf(p, a, m, w, h)
+            Tab.PLAYING -> playing(p, a, m, w, h)
         }
-        tabs(p, a, m.tab)
+        tabs(p, a, CompanionTabs.strip(m.inGame), m.tab)
     }
 
     private fun played(m: CompanionModel, id: Int) = m.played?.getOrNull(id) ?: false
@@ -210,6 +214,39 @@ object UfoScreens {
     internal fun shelfShowing(m: CompanionModel) = m.shelf != null && m.cardKnown && !m.shelf.empty
     /** RANDOM writes to the hub, so it is there only while the hub is. */
     internal fun randomShown(m: CompanionModel) = m.hubUp && (m.shelf?.count ?: 0) > 1
+
+    /** The lines WINS shows: the card's game, in that game and in its menus (null before any game, or until read). */
+    internal fun winsShown(m: CompanionModel) = if (m.cardKnown) m.wins else null
+
+    private fun heading(p: Pen, a: UfoArt, x: Int, y: Int, icon: Int, label: String) { p.bitmap(a.infoIcons[icon], x, y); text(p, a.normal, x + 22, y + 1, label, YELLOW) }
+
+    /** Text with the game's inline icons: '*' and '@' become sWinIcons frames [star] and [at] when those are not 0 (draw_text_with_sprites). */
+    private fun iconText(p: Pen, a: UfoArt, x0: Int, y: Int, s: String, color: Int?, star: Int, at: Int) {
+        var x = x0
+        for (ch in s) {
+            val icon = when { ch == '*' && star != 0 -> star; ch == '@' && at != 0 -> at; else -> 0 }
+            if (icon != 0) a.winIcons.getOrNull(icon)?.let { p.bitmap(it, x, y) } else a.normal.glyph(ch, color)?.let { p.bitmap(it, x, y) }
+            x += a.normal.advance
+        }
+    }
+
+    /**
+     * PLAYING: the one page of the game being played, laid out by [PlayingLayout] from the approved mock, on the game's pause-menu stars.
+     * Nothing to tap (ADR 0015) and nothing the game's own info panel would not show (ADR 0012).
+     */
+    private fun playing(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        pauseBg(p, a, w, h)
+        val t = infoText(m)
+        header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
+        panel(p, a, 4, 26, 316, 218)
+        val c = (if (m.cardKnown) m.playing else null) ?: return
+        for (op in PlayingLayout.ops(c)) when (op) {
+            is PlayingOp.Cart -> p.bitmap(scaled(a.cartridge(art(m, m.selectedGame), lit = true, web = -1, win = op.win), op.scale), op.x, op.y)
+            is PlayingOp.Heading -> heading(p, a, op.x, op.y, op.icon, op.label)
+            is PlayingOp.Text -> iconText(p, a, op.x, op.y, op.text, op.color, op.star, op.at)
+            is PlayingOp.Control -> controlPieces(p, a, m, PlayingLayout.controlPieces(op.line, op.x), op.y)
+        }
+    }
 
     private fun info(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
@@ -236,21 +273,14 @@ object UfoScreens {
      */
     private fun wins(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
         libraryBg(p, a, w, h)
-        val t = if (m.hubUp) m.text else null
+        val t = infoText(m)
         header(p, a, title(m, m.selectedGame), t?.year?.toString(), m.fps)
         panel(p, a, 4, 26, 316, 218)
-        val c = (if (m.hubUp) m.wins else null) ?: return // the game's values not read yet: the panel stays empty
+        val c = winsShown(m) ?: return // the game's values not read yet: the panel stays empty
         p.bitmap(a.cartridge(art(m, m.selectedGame), lit = played(m, m.selectedGame), web = web(m, m.selectedGame), win = c.win), 14, 34)
         for (op in WinsLayout.ops(c)) when (op) {
-            is WinsOp.Heading -> { p.bitmap(a.infoIcons[op.icon], op.x, op.y); text(p, a.normal, op.x + 22, op.y + 1, op.label, YELLOW) }
-            is WinsOp.Text -> {
-                var x = op.x
-                for (ch in op.text) {
-                    val icon = when { ch == '*' && op.star != 0 -> op.star; ch == '@' && op.at != 0 -> op.at; else -> 0 }
-                    if (icon != 0) a.winIcons.getOrNull(icon)?.let { p.bitmap(it, x, op.y) } else a.normal.glyph(ch, op.color)?.let { p.bitmap(it, x, op.y) }
-                    x += a.normal.advance
-                }
-            }
+            is WinsOp.Heading -> heading(p, a, op.x, op.y, op.icon, op.label)
+            is WinsOp.Text -> iconText(p, a, op.x, op.y, op.text, op.color, op.star, op.at)
         }
     }
 
@@ -272,11 +302,13 @@ object UfoScreens {
      * One CONTROLS line: the game writes a button as "[n" in its text; n picks the pad icon (ControlText). The icon comes from the set
      * that matches the pad in use (PadGlyphs), so it shows the letter printed on the button.
      */
-    private fun controlLine(p: Pen, a: UfoArt, m: CompanionModel, x0: Int, y: Int, line: String) {
+    private fun controlLine(p: Pen, a: UfoArt, m: CompanionModel, x0: Int, y: Int, line: String) = controlPieces(p, a, m, ControlText.layout(line, x0), y)
+
+    private fun controlPieces(p: Pen, a: UfoArt, m: CompanionModel, pieces: List<ControlText.Piece>, y: Int) {
         val wanted = PadGlyphs.setFor(m.pad, m.joyType)
         // A set the data.win lacks: the Generic set with the game's own frame, never another set's frame number.
         val set = if (a.hasJoySet(wanted)) wanted else PadGlyphs.IconSet.GENERIC
-        for (piece in ControlText.layout(line, x0)) {
+        for (piece in pieces) {
             if (piece.icon != null) a.joyIcon(set, PadGlyphs.frame(set, m.pad, piece.icon))?.let { p.bitmap(it, piece.x, y - 2) }
             else text(p, a.normal, piece.x, y, piece.text.uppercase(), null)
         }

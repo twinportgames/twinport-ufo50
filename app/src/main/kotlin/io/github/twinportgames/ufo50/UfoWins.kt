@@ -54,6 +54,7 @@ class WinsContent(
     val stats: List<Pair<String, String>>,      // label (with its colon) to value; empty when there are none
     val headings: List<String>,                 // WINS, GARDEN, TIME SPENT, STATISTICS in the game's words
     val emptyLines: List<String>,               // the game's "-NO RECORD-" line for each of the four sections
+    val controlsHead: String = "",              // CONTROLS in the game's words (the PLAYING card's heading); "" when not read
 )
 
 object WinsPage {
@@ -63,7 +64,7 @@ object WinsPage {
     const val GIFT_FALLBACK = "GIFT"
 
     val HUB_KEYS = listOf(
-        "info_head_awards", "info_head_garden", "info_head_time_spent", "info_head_statistics",
+        "info_head_awards", "info_head_garden", "info_head_time_spent", "info_head_statistics", "info_head_controls",
         "info_awd_gold_goal", "info_awd_gold_time", "info_awd_cherry_goal", "info_awd_cherry_time", "info_awd_empty",
         "info_garden_goal", "info_garden_gift", "info_garden_empty",
         "info_time_plays", "info_time_total_playtime", "info_time_ranking", "info_time_empty",
@@ -168,7 +169,7 @@ object WinsPage {
         val stats = details(src).map { (label, value) -> "${label.uppercase()}:" to value.uppercase() }
         return WinsContent(win, awards, garden, time, stats,
             listOf(h("info_head_awards"), h("info_head_garden"), h("info_head_time_spent"), h("info_head_statistics")),
-            listOf(h("info_awd_empty"), h("info_garden_empty"), h("info_time_empty"), h("info_stat_empty")))
+            listOf(h("info_awd_empty"), h("info_garden_empty"), h("info_time_empty"), h("info_stat_empty")), h("info_head_controls"))
     }
 }
 
