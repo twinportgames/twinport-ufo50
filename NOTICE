@@ -43,7 +43,7 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0016  working_directory is the save folder (a GameMaker game may build its save paths from it, so its saves land in the app's save
         folder, which the launcher exports and imports, and not beside the game files on the SD card)
 
-Patches 0017 to 0037 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
+Patches 0017 to 0036 are the UFO 50 series (spike uf0-ufo50 in the Twinport core repo):
 
   0017  json_parse accepts a trailing comma in objects and arrays (as GameMaker does)
   0018  appkit: the headless window is transparent, off-screen and excluded from cycling (host test runs only)
@@ -70,7 +70,7 @@ Patches 0017 to 0037 are the UFO 50 series (spike uf0-ufo50 in the Twinport core
   0034  BS_AUDIO_DEVICE=null: the real audio backend on a null device, also when headless (silent, real-time, same group loading as
         on a device; for desktop regression tests)
   0035  ds_list_set past the end pads the list with 0, as in GameMaker (it grew the list with undefined entries)
-  0037  android: host queries for a string field of a struct held in an element of a global array and for a string element of an
+  0036  android: host queries for a string field of a struct held in an element of a global array and for a string element of an
         object's array (the game's per-game goal text and garden gift names, for the companion's WINS and PLAYING pages)
 
 Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0009 are the
