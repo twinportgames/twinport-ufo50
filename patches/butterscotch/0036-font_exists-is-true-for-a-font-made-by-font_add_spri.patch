@@ -1,0 +1,165 @@
+From 88b743a27fd5209ee540c212239483cd767efd56 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:59:39 +0100
+Subject: [PATCH] font_exists is true for a font made by font_add_sprite*
+ (Twinport)
+
+The new slot in the font table came from realloc and its "present" flag was never set, so font_exists returned
+whatever byte the heap held: false for some fonts on some runs. A game that guards draw_set_font with font_exists
+(UFO 50's scrSetFont) then kept the font that was set last, and drew its menus in another game's font.
+The slot is now zeroed and marked present. Native test: tests/native/run_font_runtime_test.sh.
+---
+ src/data_win.h                        | 23 ++++++++++
+ src/vm_builtins.c                     | 10 ++---
+ tests/native/font_runtime_test.c      | 62 +++++++++++++++++++++++++++
+ tests/native/run_font_runtime_test.sh |  7 +++
+ 4 files changed, 95 insertions(+), 7 deletions(-)
+ create mode 100644 tests/native/font_runtime_test.c
+ create mode 100755 tests/native/run_font_runtime_test.sh
+
+diff --git a/src/data_win.h b/src/data_win.h
+index 3d94e50..e43aeef 100644
+--- a/src/data_win.h
++++ b/src/data_win.h
+@@ -455,6 +455,29 @@ typedef struct {
+     Font* fonts;
+ } FontChunk;
+ 
++// Twinport: the font table slot for a font made at run time (font_add_sprite, font_add_sprite_ext). The table grows by
++// one; the new slot is zeroed and marked present, so font_exists is true for it and no field holds stale heap bytes.
++static inline Font* FontChunk_appendRuntimeFont(FontChunk* chunk, int32_t* outIndex) {
++    uint32_t newIndex = chunk->count;
++    chunk->fonts = (Font *)safeRealloc(chunk->fonts, ((size_t) newIndex + 1u) * sizeof(Font));
++    chunk->count = newIndex + 1u;
++    Font* font = &chunk->fonts[newIndex];
++    memset(font, 0, sizeof(Font));
++    font->present = true;
++    font->tpagIndex = -1;
++    font->spriteIndex = -1;
++    font->scaleX = 1.0f;
++    font->scaleY = 1.0f;
++    if (outIndex != nullptr) *outIndex = (int32_t) newIndex;
++    return font;
++}
++
++// font_exists: the index is in the table and its slot holds a font.
++static inline bool FontChunk_fontExists(const FontChunk* chunk, int32_t fontIndex) {
++    if (0 > fontIndex || (uint32_t) fontIndex >= chunk->count) return false;
++    return chunk->fonts[fontIndex].present;
++}
++
+ // ===[ EventAction (shared by TMLN and OBJT) ]===
+ typedef struct {
+     uint32_t libID;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index dd09750..802cbf3 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -20217,11 +20217,8 @@ static RValue fontAddSpriteImpl(VMContext* ctx, int32_t spriteIndex, uint16_t* c
+     }
+ 
+     // Grow the font array and create the new font
+-    uint32_t newFontIndex = dw->font.count;
+-    dw->font.count++;
+-    dw->font.fonts = (Font *)safeRealloc(dw->font.fonts, dw->font.count * sizeof(Font));
+-
+-    Font* font = &dw->font.fonts[newFontIndex];
++    int32_t newFontIndex = -1;
++    Font* font = FontChunk_appendRuntimeFont(&dw->font, &newFontIndex);
+     font->name = "sprite_font";
+     font->displayName = "sprite_font";
+     font->emSize = (float)((maxHeight > 0) ? maxHeight : sprite->height);
+@@ -20253,8 +20250,7 @@ static RValue builtin_font_exists(VMContext* ctx, RValue* args, int32_t argCount
+     REQUIRE_ARGC_AT_LEAST("font_exists", 1, RValue_makeBool(false));
+ 
+     int32_t fontIndex = RValue_toInt32(args[0]);
+-    if (0 > fontIndex || (uint32_t) fontIndex >= ctx->dataWin->font.count) return RValue_makeBool(false);
+-    return RValue_makeBool(ctx->dataWin->font.fonts[fontIndex].present);
++    return RValue_makeBool(FontChunk_fontExists(&ctx->dataWin->font, fontIndex));
+ }
+ 
+ static RValue builtin_font_get_name(VMContext* ctx, RValue* args, int32_t argCount) {
+diff --git a/tests/native/font_runtime_test.c b/tests/native/font_runtime_test.c
+new file mode 100644
+index 0000000..42f093d
+--- /dev/null
++++ b/tests/native/font_runtime_test.c
+@@ -0,0 +1,62 @@
++// Native test for fonts made at run time (font_add_sprite*, src/data_win.h). Run with tests/native/run_font_runtime_test.sh.
++// A game that guards draw_set_font with font_exists (UFO 50's scrSetFont) must get true for its own sprite fonts; when it
++// got false the font was not changed, and the text was drawn in whatever font had been set last.
++#include "data_win.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++// utils.h reports a failed allocation through the runner's log; the test has no runner.
++void logError(const char* fmt, ...) { (void) fmt; }
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++// A font table whose next slot already holds `fill` bytes: realloc to the same size keeps the block's contents, which is
++// what the heap hands a growing table in a long session (old bytes, not zeroes).
++static FontChunk tableWithStaleSlot(unsigned char fill) {
++    FontChunk chunk;
++    chunk.count = 0;
++    chunk.fonts = (Font*) malloc(sizeof(Font));
++    memset(chunk.fonts, fill, sizeof(Font));
++    return chunk;
++}
++
++int main(void) {
++    const unsigned char fills[] = { 0x00, 0xFF, 0xAA };
++    for (size_t i = 0; i < sizeof(fills); i++) {
++        FontChunk chunk = tableWithStaleSlot(fills[i]);
++        int32_t index = -1;
++        Font* font = FontChunk_appendRuntimeFont(&chunk, &index);
++        CHECK(index == 0);
++        CHECK(chunk.count == 1);
++        CHECK(font == &chunk.fonts[0]);
++        CHECK(FontChunk_fontExists(&chunk, index));          // font_exists(font_add_sprite_ext(...)) is true
++        // No field keeps the stale bytes: font_get_info and the text code read these.
++        CHECK(font->present == true);
++        CHECK(font->ascender == 0 && font->sdfSpread == 0 && font->lineHeight == 0);
++        CHECK(!font->hasAscender && !font->hasSDFSpread && !font->hasLineHeight);
++        CHECK(font->glyphs == nullptr && font->glyphCount == 0);
++        CHECK(!font->bold && !font->italic && !font->isSpriteFont);
++        free(chunk.fonts);
++    }
++
++    // A second font keeps the first one intact and gets the next index.
++    FontChunk chunk = tableWithStaleSlot(0x00);
++    int32_t first = -1, second = -1;
++    FontChunk_appendRuntimeFont(&chunk, &first)->emSize = 8.0f;
++    FontChunk_appendRuntimeFont(&chunk, &second);
++    CHECK(first == 0 && second == 1 && chunk.count == 2);
++    CHECK(chunk.fonts[0].emSize == 8.0f);
++    CHECK(FontChunk_fontExists(&chunk, 0) && FontChunk_fontExists(&chunk, 1));
++
++    // Out of range, and a slot data.win left empty, do not exist.
++    CHECK(!FontChunk_fontExists(&chunk, -1));
++    CHECK(!FontChunk_fontExists(&chunk, 2));
++    chunk.fonts[1].present = false;
++    CHECK(!FontChunk_fontExists(&chunk, 1));
++    free(chunk.fonts);
++
++    if (failures == 0) printf("font_runtime_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tests/native/run_font_runtime_test.sh b/tests/native/run_font_runtime_test.sh
+new file mode 100755
+index 0000000..c7434ac
+--- /dev/null
++++ b/tests/native/run_font_runtime_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native run-time font test (font_add_sprite* slots, font_exists) with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/font_runtime_test"
++cc -std=c11 -Wall -Wextra -Isrc tests/native/font_runtime_test.c -o "$OUT"
++"$OUT"
+-- 
+2.50.1 (Apple Git-155)
+
