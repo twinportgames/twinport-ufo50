@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:40:49 +0100
+Subject: [PATCH] layer_tile_create: a tile made at run time names a sprite on
+ a GameMaker Studio 2 data.win (Twinport)
+
+builtin_layer_tile_create zeroed the new tile, so useSpriteDefinition stayed false and the renderer looked the tile's
+image up in the BGND (tileset) table instead of the sprite table. In GameMaker Studio 2 and later the function takes a
+sprite, and the room parser already sets the flag for tiles stored in rooms by the same rule (DataWin_isVersionAtLeast
+2.0.0.0). A sprite index past the BGND table drew nothing; one inside it drew the wrong image.
+Seen in UFO 50: Mortol's sky (o29_Game user event 1, through the tile_add compatibility script), Planet Zoldath's ground,
+Barbuta's closing block, Waldorf's Journey's clouds, Rail Heist's carriage, and the run-time tiles of Vainger, Campanella 2,
+Lords of Diskonia, Mini & Max and Cyber Owls.
+Native test: tests/native/run_layer_tile_create_test.sh (a source-level guard: the builtin needs the whole VM to run).
+---
+ src/vm_builtins.c                          |  2 ++
+ tests/native/run_layer_tile_create_test.sh | 14 ++++++++++++++
+ 2 files changed, 16 insertions(+)
+ create mode 100755 tests/native/run_layer_tile_create_test.sh
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 9733c94..9c1af47 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -17108,6 +17108,8 @@ static RValue builtin_layer_tile_create(VMContext* ctx, RValue* args, MAYBE_UNUS
+     ZERO_STRUCT(*tile);
+     tile->x = x;
+     tile->y = y;
++    // From GameMaker Studio 2 on a legacy tile names a sprite, not a BGND entry: the same rule the room parser applies.
++    tile->useSpriteDefinition = DataWin_isVersionAtLeast(ctx->dataWin, 2, 0, 0, 0);
+     tile->backgroundDefinition = tileset;
+     tile->sourceX = left;
+     tile->sourceY = top;
+diff --git a/tests/native/run_layer_tile_create_test.sh b/tests/native/run_layer_tile_create_test.sh
+new file mode 100755
+index 0000000..97d8aa8
+--- /dev/null
++++ b/tests/native/run_layer_tile_create_test.sh
+@@ -0,0 +1,14 @@
++#!/bin/sh
++# Source-level guard for builtin_layer_tile_create (src/vm_builtins.c): from GameMaker Studio 2 on its tile names a sprite, so the
++# tile it creates must set useSpriteDefinition by the room parser's rule (DataWin_isVersionAtLeast(dw, 2, 0, 0, 0)).
++# The builtin needs the whole VM to run, so this checks the function's body rather than running it.
++set -e
++cd "$(dirname "$0")/../.."
++BODY=$(awk '/^static RValue builtin_layer_tile_create\(/{f=1} f{print} f&&/^}/{exit}' src/vm_builtins.c)
++[ -n "$BODY" ] || { echo "FAIL: builtin_layer_tile_create not found"; exit 1; }
++echo "$BODY" | grep -q 'tile->useSpriteDefinition = DataWin_isVersionAtLeast(ctx->dataWin, 2, 0, 0, 0);' ||
++    { echo "FAIL: builtin_layer_tile_create does not set useSpriteDefinition on a GameMaker Studio 2 data.win"; exit 1; }
++# The same rule as the room parser's.
++grep -q 'tile->useSpriteDefinition = DataWin_isVersionAtLeast(dw, 2, 0, 0, 0);' src/data_win.c ||
++    { echo "FAIL: the room parser's rule changed; update this test"; exit 1; }
++echo "layer_tile_create test: ok"
+-- 
+2.50.1 (Apple Git-155)
+
