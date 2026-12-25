@@ -28,6 +28,8 @@ class CompanionModel(
     val wins: WinsContent? = null,      // the WINS tab's lines for the selected game, null until read
     val playing: PlayingContent? = null, // the PLAYING card of the game being played
     val inGame: Boolean = !hubUp && cardKnown, // a game is running (its own pause menu included): the strip is PLAYING / INFO / WINS
+    val idle: Boolean = false,          // before any game exists (menu, credits, Play Forever): the cartridge toy, no tabs, no card
+    val spin: CartridgeSpin? = null,    // the idle toy's cartridge
 )
 
 /** Touch target ids of the launcher screens, shared by drawing and the activities. */
@@ -122,40 +124,43 @@ object UfoScreens {
      * back, and 6 px side faces with the grip ridges. The face turned to the left light is lit; front and back go one purple darker when
      * turned well away. Columns sampled nearest, only the game's own purples: no blending.
      */
-    fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin) {
+    fun cartridgeSpinning(p: Pen, a: UfoArt, spin: CartridgeSpin, cx: Int = NativeFit.LAUNCH_W / 2, y: Int = 34, scale: Int = 1) {
         val front = a.cartridge(spin.label, lit = true, web = -1)
         val fw = front.width; val fh = front.height
         val src = IntArray(fw * fh); front.getPixels(src, 0, fw, 0, 0, fw, fh)
-        val cx = NativeFit.LAUNCH_W / 2; val y = 34
-        for (f in CartridgeDepth.faces(spin.angle)) {
-            val w = f.x1 - f.x0
-            for (i in 0 until w) {
-                val sx = cx + f.x0 + i
-                when (f.kind) {
-                    CartridgeDepth.Kind.FRONT, CartridgeDepth.Kind.BACK -> {
-                        val back = f.kind == CartridgeDepth.Kind.BACK
-                        val u0 = (((i + 0.5f) * fw) / w).toInt().coerceIn(0, fw - 1)
-                        val u = if (back) fw - 1 - u0 else u0
-                        for (yy in 0 until fh) {
-                            var px = src[yy * fw + u]
-                            if (back && u in 3..26 && yy in 3..26) px = K // the back shows the body only
-                            if (!f.lit) px = darker(px)
-                            if (px ushr 24 != 0) p.rect(sx, y + yy, sx, y + yy, px)
-                        }
-                    }
-                    else -> {
-                        val t = ((i + 0.5f) * CartridgeDepth.THICK / w).toInt()
-                        for (yy in 0 until fh) { val px = sidePixel(t, yy, f.lit); p.rect(sx, y + yy, sx, y + yy, px) }
+        fun dot(x: Int, yy: Int, px: Int) = p.rect(cx + x * scale, y + yy * scale, cx + x * scale + scale - 1, y + yy * scale + scale - 1, px)
+        for (c in CartridgeDepth.columns(spin.angle, fw)) {
+            when (c.kind) {
+                CartridgeDepth.Kind.FRONT, CartridgeDepth.Kind.BACK -> {
+                    val back = c.kind == CartridgeDepth.Kind.BACK
+                    for (yy in 0 until fh) {
+                        var px = src[yy * fw + c.u]
+                        if (back && c.u in 3..26 && yy in 3..26) px = K // the back shows the body only
+                        if (!c.lit) px = darker(px)
+                        if (px ushr 24 != 0) dot(c.dx, yy, px)
                     }
                 }
+                else -> for (yy in 0 until fh) dot(c.dx, yy, sidePixel(c.u, yy, c.lit))
             }
         }
     }
 
+    /** The idle companion (menu, credits, Play Forever): the launcher's cartridge, large on a plank, and the FPS badge when it is on. No tabs. */
+    private fun idleToy(p: Pen, a: UfoArt, m: CompanionModel, w: Int, h: Int) {
+        libraryBg(p, a, w, h)
+        val y = IdleToyLayout.PLANK_Y
+        p.rect(0, y, w - 1, y, WHITE); p.rect(0, y + 1, w - 1, y + 5, 0xFF7840C8.toInt()); p.rect(0, y + 6, w - 1, y + 8, K)
+        m.spin?.let { cartridgeSpinning(p, a, it, IdleToyLayout.CX, IdleToyLayout.CART_Y, IdleToyLayout.SCALE) }
+        if (m.fps != null) { val on = HeaderLayout.xs(true); infoSegment(p, a, on[2], 4, HeaderLayout.widths(true)[2], fpsLabel(m.fps), YELLOW) }
+    }
+
+    internal fun screenOf(m: CompanionModel) = if (m.idle) CompanionScreen.IDLE_TOY else CompanionScreen.CARDS
+    internal fun tabsShown(m: CompanionModel) = screenOf(m) == CompanionScreen.CARDS
+
     private const val PURPLE = 0xFF4430BA.toInt(); private const val PURPLE_DARK = 0xFF340058.toInt(); private const val PURPLE_HI = 0xFF7060E4.toInt()
-    private fun darker(px: Int) = when (px) { PURPLE -> PURPLE_DARK; PURPLE_HI -> PURPLE; else -> px }
+    internal fun darker(px: Int) = when (px) { PURPLE -> PURPLE_DARK; PURPLE_HI -> PURPLE; else -> px }
     /** The side face, [CartridgeDepth.THICK] x 34: black outline, a bevel row on top, grip ridges on the front's grip rows. */
-    private fun sidePixel(t: Int, yy: Int, lit: Boolean): Int = when {
+    internal fun sidePixel(t: Int, yy: Int, lit: Boolean): Int = when {
         t == 0 || t == CartridgeDepth.THICK - 1 || yy == 0 || yy >= 33 -> K
         yy == 1 -> if (lit) PURPLE_HI else PURPLE
         yy == 26 || yy == 28 || yy == 30 -> K
@@ -185,6 +190,7 @@ object UfoScreens {
 
     fun companion(p: Pen, a: UfoArt, m: CompanionModel) {
         val w = NativeFit.COMP_W; val h = NativeFit.COMP_H
+        if (!tabsShown(m)) { idleToy(p, a, m, w, h); return }
         when (m.tab) {
             Tab.INFO -> info(p, a, m, w, h)
             Tab.WINS -> wins(p, a, m, w, h)

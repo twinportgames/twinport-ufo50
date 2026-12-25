@@ -37,6 +37,8 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
     private val shelf = ShelfModel()
     private val tabs = TabChoice() // the hub opens on the cartridges (user, 2026-12-22), a game on PLAYING
     private val session = SessionClock()
+    private val toy = SpinToy(IdleToyLayout.X, IdleToyLayout.Y)
+    private val idle get() = CompanionTabs.screen(hub.library, hub.up) == CompanionScreen.IDLE_TOY
     private val inGame get() = CompanionTabs.inGame(hub.library, card.known)
     private val tab get() = tabs.shown(inGame)
     private var hub = HubProbe.State(false, null, null, 0)
@@ -116,13 +118,13 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         private var running = false
         private val frame = Runnable { running = false; step() }
 
-        fun kick() { if (!running && shelf.moving) { running = true; last = 0; postOnAnimation(frame) } }
+        fun kick() { if (!running && (shelf.moving || toy.spin.active)) { running = true; last = 0; postOnAnimation(frame) } }
         private fun step() {
             val now = System.nanoTime()
             val dt = if (last == 0L) 1 / 60f else ((now - last) / 1e9f).coerceAtMost(0.05f)
             last = now
-            shelf.update(dt); invalidate()
-            if (shelf.moving) { running = true; postOnAnimation(frame) }
+            shelf.update(dt); toy.spin.update(dt); invalidate()
+            if (shelf.moving || toy.spin.active) { running = true; postOnAnimation(frame) }
         }
 
         override fun paint(p: Pen, w: Int, h: Int) {
@@ -133,7 +135,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
             UfoScreens.companion(p, a, CompanionModel(tab, shown, hub.up, shelf, shownGame, mono, played, host.gameText(card.iconId(shownGame)), base = card.base, randomPressed = randomPressed, die = die, joyType = joyType, cardKnown = card.known,
                 wins = if (tab == Tab.WINS) winsContent(shownGame, winsCache, winsKept) { WinsPage.build(it) } else null,
                 playing = if (tab == Tab.PLAYING) PlayingCard.build(host.gameText(card.iconId(shownGame)), winsContent(shownGame, playingCache, playingKept) { PlayingCard.wins(it) }, session.ms) else null,
-                inGame = inGame))
+                inGame = inGame, idle = idle, spin = toy.spin))
         }
 
         override fun onHit(id: Int) {
@@ -161,6 +163,7 @@ class UfoCompanion(context: Context, private val host: CompanionHost) {
         private var shelfTouch = false
 
         override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
+            if (idle) { shelfTouch = false; if (!toy.touch(action, x, y, tMs)) return false; invalidate(); kick(); return true }
             if (action == MotionEvent.ACTION_DOWN) {
                 // Only a touch that starts on the shelf (not on a tab, not on the header) belongs to it.
                 // Outside the hub the shelf stays on the game being played: a tap there would swap INFO to a game that is not running.

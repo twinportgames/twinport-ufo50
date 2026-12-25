@@ -53,7 +53,8 @@ class LauncherActivity : Activity() {
     private var confirmRemove = false
     private var version = ""
     private var fileLines: List<String> = emptyList()
-    private val spin = CartridgeSpin()
+    private val toy = SpinToy(30..130, 20..95)
+    private val spin get() = toy.spin
     /** The LICENSES page: the wrapped text of assets/licenses.txt while it is open (null when closed), and the first visible line. */
     private var licenseLines: List<String>? = null
     private var licenseScroll = 0
@@ -284,16 +285,9 @@ class LauncherActivity : Activity() {
         /** The cartridge: a drag turns it, a flick spins it (ADR 0017). Touches near it only; the rest of the screen is idle. */
         override fun onCanvasTouch(action: Int, x: Int, y: Int, tMs: Long): Boolean {
             if (UfoArtStore.art == null || mode != Mode.READY) return false
-            when (action) {
-                MotionEvent.ACTION_DOWN -> { if (x !in 30..130 || y !in 20..95) return false; dragging = true; spin.down(x, tMs) }
-                MotionEvent.ACTION_MOVE -> if (dragging) spin.move(x, tMs) else return false
-                MotionEvent.ACTION_UP -> if (dragging) { dragging = false; spin.up(tMs) /* a tap rolls a new label */ } else return false
-                MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; spin.up(tMs + CartridgeSpin.TAP_MS + 1) /* never a tap */ } else return false
-                else -> return false
-            }
+            if (!toy.touch(action, x, y, tMs)) return false
             invalidate(); kick(); return true
         }
-        private var dragging = false
     }
 
     // ---- import ----

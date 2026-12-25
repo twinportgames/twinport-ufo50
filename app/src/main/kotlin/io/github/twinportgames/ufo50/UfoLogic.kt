@@ -43,7 +43,15 @@ object CompanionTabs {
     private val GAME = listOf(Tab.PLAYING, Tab.INFO, Tab.WINS)
     fun strip(inGame: Boolean): List<Tab> = if (inGame) GAME else HUB
     fun inGame(library: Boolean, cardKnown: Boolean) = !library && cardKnown
+    /**
+     * Before any game exists the game's boot (main menu, opening credits, Play Forever) runs inside the hub object with the 50 cartridges
+     * not yet made: the library is there and the hub is not up. Those screens show the launcher's cartridge toy and no tab strip.
+     */
+    fun screen(library: Boolean, hubUp: Boolean) = if (library && !hubUp) CompanionScreen.IDLE_TOY else CompanionScreen.CARDS
 }
+
+/** What the companion screen is: the idle cartridge toy, or the tabbed cards (hub shelf, game). */
+enum class CompanionScreen { IDLE_TOY, CARDS }
 
 /** The tab chosen on each strip. The hub opens on the cartridges (user, 2026-12-22); every game opens on PLAYING. */
 class TabChoice {
@@ -179,6 +187,33 @@ object CartridgeDepth {
         if (s < 0) add(Kind.RIGHT, x(HALF_W, hd), x(HALF_W, -hd), c < 0)
         return out
     }
+
+    /** One drawn column of the turned cartridge: [dx] pixels from its centre line; [u] is the source column of the front (mirrored on the back) or the side face's column. */
+    class Column(val dx: Int, val kind: Kind, val lit: Boolean, val u: Int)
+
+    /** Every column of the cartridge turned [angle], a front or back face [fw] columns wide sampled nearest. */
+    fun columns(angle: Float, fw: Int): List<Column> = faces(angle).flatMap { f ->
+        val w = f.x1 - f.x0
+        (0 until w).map { i ->
+            when (f.kind) {
+                Kind.FRONT -> Column(f.x0 + i, f.kind, f.lit, (((i + 0.5f) * fw) / w).toInt().coerceIn(0, fw - 1))
+                Kind.BACK -> Column(f.x0 + i, f.kind, f.lit, fw - 1 - (((i + 0.5f) * fw) / w).toInt().coerceIn(0, fw - 1))
+                else -> Column(f.x0 + i, f.kind, f.lit, ((i + 0.5f) * THICK / w).toInt())
+            }
+        }
+    }
+}
+
+/** Where the idle toy stands on the companion canvas (mock um1 option A: the launcher's cartridge at 4x on a plank). */
+object IdleToyLayout {
+    const val SCALE = 4
+    const val CART_H = 34
+    const val CX = NativeFit.COMP_W / 2
+    const val PLANK_Y = 196
+    const val CART_Y = PLANK_Y - CART_H * SCALE
+    /** Touches that start here belong to the toy (the cartridge and a margin for the side faces and a flick). */
+    val X = 60..260
+    val Y = 30..PLANK_Y
 }
 
 /** Which of the hub's six cobwebs (sIconCobwebFull) an unplayed cartridge wears: oIcon's Draw uses frame `iconID mod 6`. */
